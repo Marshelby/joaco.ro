@@ -12,6 +12,7 @@ export type ParadaRuta = {
   id: string;
   numero: number;
   cliente: string;
+  nombreClientePedido?: string;
   ubicacion: string | null;
   pedido: string;
   latitude: number | null;
@@ -19,6 +20,8 @@ export type ParadaRuta = {
   entregado: boolean;
   fallida: boolean;
   detalle: ReactNode;
+  estado?: ReactNode;
+  preparacion?: { preparados: number; total: number };
   resultado?: { clase: string; encabezado: ReactNode };
 };
 
@@ -229,15 +232,23 @@ export function RutaDiaMap({ paradas: originales, fecha, cerrada = false, rutaId
                 <button type="button" aria-expanded={activa} aria-controls={`detalle-parada-${parada.id}`} onClick={() => activa ? setSeleccionada(null) : seleccionar(parada.id)} className="flex min-h-14 min-w-0 flex-1 items-center gap-2 rounded-lg p-3 text-left focus-visible:outline-2 focus-visible:outline-ring">
                   <span className={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${parada.resultado ? "bg-muted text-foreground" : parada.fallida ? "bg-destructive text-white" : parada.entregado ? "bg-green-700 text-white" : "bg-muted text-foreground"}`}>{parada.numero}</span>
                   {parada.resultado?.encabezado ?? <>
-                  <span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold">{parada.cliente}</span><span className="block break-words text-xs opacity-80">{parada.ubicacion || "Sin ubicación comercial registrada"}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold">{parada.nombreClientePedido ?? parada.cliente}</span><span className="block break-words text-xs opacity-80">{parada.ubicacion || "Sin ubicación comercial registrada"}</span>{parada.estado && <span className="block text-xs text-muted-foreground">Pedido {parada.pedido}</span>}</span>
+                  {parada.estado}
                   {parada.fallida ? <span className="shrink-0 text-xs font-semibold">Entrega fallida</span> : null}
                   {parada.entregado ? <CheckCircle2 className="size-4 shrink-0" aria-label="Entregado" /> : null}
                   </>}
                   <ChevronDown className={`size-4 shrink-0 motion-safe:transition-transform ${activa ? "rotate-180" : ""}`} aria-hidden="true" />
                 </button>
                 </div>
-                <div id={`detalle-parada-${parada.id}`} hidden={!activa}>{parada.detalle}
-                  <div className="px-3 pb-3"><Button type="button" variant="outline" onClick={() => abrirUbicacion(parada)}>Ubicación</Button></div>
+                {parada.preparacion && <div className="flex items-center gap-2 px-3 pb-2 text-xs text-muted-foreground">
+                  <progress className="h-1.5 min-w-0 flex-1 accent-primary" aria-label={`Preparación de ${parada.pedido}`} value={parada.preparacion.preparados} max={parada.preparacion.total} />
+                  <span>{parada.preparacion.preparados}/{parada.preparacion.total} preparados</span>
+                </div>}
+                <div id={`detalle-parada-${parada.id}`} inert={!activa} className={`grid motion-safe:transition-[grid-template-rows] ${activa ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                  <div className="min-h-0 overflow-hidden">
+                    {parada.detalle}
+                    <div className="px-3 pb-3"><Button type="button" variant="outline" onClick={() => abrirUbicacion(parada)}>Ubicación</Button></div>
+                  </div>
                 </div>
               </li>;
             })}

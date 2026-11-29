@@ -20,7 +20,8 @@ import { EntregaVisualDialog } from "./entrega-visual-dialog";
 import { RutasLink as Link, RutasFechaForm } from "./rutas-navigation";
 import { notFound } from "next/navigation";
 
-import { DeliveryOrderCard } from "@/components/admin/delivery-order-card";
+import { OrderStatusBadge } from "@/components/admin/order-status-badge";
+import { contarProductosPreparados, DeliveryOrderCard } from "@/components/admin/delivery-order-card";
 import { DayProfitSummary } from "@/components/admin/day-profit-summary";
 import { DayPurchasesSummary } from "@/components/admin/day-purchases-summary";
 import { RutaPreparacionControl } from "./ruta-preparacion-control";
@@ -109,9 +110,9 @@ export default async function AdminRoutesPage({ searchParams }: {
         return {
           resultado: resultado ? {
             clase: claseResultadoEntrega(resultado.datos.tipo),
-            encabezado: <DeliveryResultHeader vistaRuta tipo={resultado.datos.tipo} cliente={destinatario} numero={pedido.numeroPedido} importe={resultado.importe} />,
+            encabezado: <DeliveryResultHeader vistaRuta tipo={resultado.datos.tipo} cliente={pedido.nombreClienteSnapshot} numero={pedido.numeroPedido} importe={resultado.importe} />,
           } : undefined,
-          id: pedido.id, numero: indice + 1, cliente: destinatario,
+          estado: <OrderStatusBadge estado={pedido.estado} />, preparacion: !resultado && pedido.items.length ? { preparados: contarProductosPreparados(pedido), total: pedido.items.length } : undefined, id: pedido.id, numero: indice + 1, cliente: destinatario, nombreClientePedido: pedido.nombreClienteSnapshot,
           ubicacion: pedido.nombreUbicacionSnapshot, pedido: pedido.numeroPedido,
           entregado: pedido.estado === "entregado",
           fallida: pedido.estado === "entrega_fallida",

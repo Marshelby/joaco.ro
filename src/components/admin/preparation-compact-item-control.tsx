@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { createContext, useContext, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { guardarAvancePreparacion } from "@/app/(admin)/admin/rutas/preparacion-actions";
 import { KG_QUANTITY_INPUT_STEP, KG_QUANTITY_STEP, roundQuantity } from "@/lib/cart-quantity";
@@ -10,25 +10,42 @@ import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-
 import { resolverModoCantidadPreparacion } from "@/lib/order-preparation";
 import type { ItemPreparacionPedidoAdmin } from "@/lib/admin/pedidos";
 
+function useGuardadoPedido() {
+  const versionGuardada = useRef(0);
+  const enviando = useRef(false);
+  const [ocupado, setOcupado] = useState(false);
+  return { versionGuardada, enviando, ocupado, setOcupado };
+}
+
+const GuardadoPedidoContexto = createContext<ReturnType<typeof useGuardadoPedido> | null>(null);
+
+export function GuardadoPreparacionPedido({ children }: { children: ReactNode }) {
+  const guardado = useGuardadoPedido();
+  return <GuardadoPedidoContexto.Provider value={guardado}>{children}</GuardadoPedidoContexto.Provider>;
+}
+
 export function PreparationCompactItemControl({ item, version, soloLectura = false, cantidadEnviada = 0, soloPreparacion = false }: {
   item: ItemPreparacionPedidoAdmin; version: number; soloLectura?: boolean; cantidadEnviada?: number; soloPreparacion?: boolean;
 }) {
   const router = useRouter();
-  const [cantidadEditada, setCantidadEditada] = useState<string | null>(item.cantidadPreparada === null ? null : String(item.cantidadPreparada));
+  const contexto = useContext(GuardadoPedidoContexto);
+  const guardadoLocal = useGuardadoPedido();
+  const { versionGuardada, enviando, ocupado, setOcupado } = contexto ?? guardadoLocal;
+  const [borrador, setBorrador] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [guardado, setGuardado] = useState<"avance" | null>(null);
-  const [cantidadGuardada, setCantidadGuardada] = useState<number | null>(item.cantidadPreparada);
-  const enviando = useRef(false);
-  const solicitud = useRef<{ tipo: string; version: number; clave: string } | null>(null);
-  const [clave, setClave] = useState("");
+  const [ultimoGuardado, setUltimoGuardado] = useState<{ version: number; cantidad: number } | null>(null);
+  const [conflicto, setConflicto] = useState<number | null>(null);
+  const solicitud = useRef<{ version: number; clave: string } | null>(null);
   const [pendiente, iniciar] = useTransition();
+  const cantidadGuardada = ultimoGuardado !== null && ultimoGuardado.version > version ? ultimoGuardado.cantidad : item.cantidadPreparada;
+  const esperandoRevision = conflicto !== null && version <= conflicto;
   const modo = resolverModoCantidadPreparacion(item);
   const fraccionable = modo === "kg_fraccionable";
   const pasoEntrada = fraccionable ? KG_QUANTITY_INPUT_STEP : 1;
   const paso = fraccionable ? KG_QUANTITY_STEP : 1;
   const maximo = 999999999.999;
-  const cantidad = cantidadEditada ?? "";
-  const mostrarSugerencia = soloPreparacion && !soloLectura && item.cantidadPreparada === null && cantidadGuardada === null && cantidadEditada === null;
+  const cantidad = borrador ?? (cantidadGuardada === null ? "" : String(cantidadGuardada));
+  const mostrarSugerencia = soloPreparacion && !soloLectura && cantidadGuardada === null && borrador === null;
   const valor = Number(cantidad);
   const cambios = cantidadGuardada === null ? cantidad !== "" : cantidad === "" || valor !== cantidadGuardada;
   const formato = (n: number) => formatearCantidadPreparacionEntrega(n, item.nombrePresentacion, item.unidad, item.modoCantidadSnapshot);
@@ -37,10 +54,8 @@ export function PreparationCompactItemControl({ item, version, soloLectura = fal
   const colorCargado = cantidadGuardada === null || cantidadGuardada === 0 ? "bg-muted text-muted-foreground" : cantidadGuardada < item.cantidad ? "bg-amber-100 text-amber-900" : cantidadGuardada === item.cantidad ? "bg-emerald-100 text-emerald-900" : "bg-blue-100 text-blue-900";
 
   function editar(siguiente: string | null) {
-    setCantidadEditada(siguiente);
-    setGuardado(null);
-    setError("");
-    setClave(crypto.randomUUID());
+    setBorrador(siguiente);
+    if (conflicto === null) setError("");
     solicitud.current = null;
   }
 
@@ -55,41 +70,46 @@ export function PreparationCompactItemControl({ item, version, soloLectura = fal
   }
 
   return <li className="py-3 text-sm">
-    <form data-preparacion-pendiente={!soloLectura && (cambios || pendiente) ? "true" : undefined} onSubmit={(evento) => {
+    <form data-preparacion-pendiente={!soloLectura && (cambios || pendiente || esperandoRevision || (ultimoGuardado !== null && ultimoGuardado.version > version)) ? "true" : undefined} onSubmit={(evento) => {
       evento.preventDefault();
-      const tipo = "avance";
-      if (soloLectura || pendiente || enviando.current) return;
-      if (tipo === "avance" && !cambios) return;
+      if (soloLectura || pendiente || enviando.current || !cambios || esperandoRevision) return;
       const campo = evento.currentTarget.elements.namedItem("cantidadPreparada") as HTMLInputElement;
       if (!campo.reportValidity()) return;
       const datos = new FormData(evento.currentTarget);
-      // Conservar clave y versión originales ante una respuesta perdida.
-      if (!solicitud.current || solicitud.current.tipo !== tipo) {
-        solicitud.current = { tipo, version, clave: clave || crypto.randomUUID() };
-      }
-      datos.set("version", String(solicitud.current.version));
-      datos.set("clave", solicitud.current.clave);
+      // Un reintento sin respuesta conserva la clave y la versión del envío original.
+      const intento = solicitud.current ?? {
+        version: Math.max(version, versionGuardada.current),
+        clave: crypto.randomUUID(),
+      };
+      solicitud.current = intento;
+      datos.set("version", String(intento.version));
+      datos.set("clave", intento.clave);
       enviando.current = true;
+      setOcupado(true);
       iniciar(async () => {
         try {
           const resultado = await guardarAvancePreparacion(datos);
-          if (resultado.error) { setError(resultado.error); return; }
-          setCantidadGuardada(valor);
-          setGuardado("avance");
+          if ("error" in resultado) {
+            solicitud.current = null;
+            setConflicto(resultado.conflicto ? intento.version : null);
+            setError(resultado.error);
+            return;
+          }
+          versionGuardada.current = Math.max(versionGuardada.current, resultado.version);
+          setUltimoGuardado({ version: resultado.version, cantidad: valor });
+          setBorrador(null);
+          setConflicto(null);
           setError("");
           solicitud.current = null;
-          setClave(crypto.randomUUID());
-          router.refresh();
         } catch {
           setError("No se pudo verificar el guardado. Reintenta para recuperar el resultado de la misma solicitud.");
         } finally {
           enviando.current = false;
+          setOcupado(false);
         }
       });
     }} className="space-y-2">
       <input type="hidden" name="itemPedidoId" value={item.id} />
-      <input type="hidden" name="version" value={version} />
-      <input type="hidden" name="clave" value={clave} />
       <div className={soloPreparacion ? "grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" : "flex flex-wrap items-center justify-between gap-3"}>
         <div className="min-w-0 flex-1">
           <p className="break-words font-medium">{item.nombreProducto}</p>
@@ -115,12 +135,17 @@ export function PreparationCompactItemControl({ item, version, soloLectura = fal
             }} className={`h-9 w-24 rounded-md border border-input bg-background px-2 text-center placeholder:text-muted-foreground/60 ${fraccionable ? "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" : ""}`} />
             {!soloLectura ? <Button type="button" variant="outline" size="sm" aria-label={`Sumar cantidad de ${item.nombreProducto}`} disabled={pendiente || mostrarSugerencia || !Number.isFinite(valor) || roundQuantity(valor + paso) > maximo} onClick={() => ajustarCantidad(1)}>+</Button> : null}
           </div>
-          {!soloLectura && cambios ? <div className="flex items-center gap-1"><Button type="button" size="sm" variant="outline" disabled={pendiente} onClick={() => editar(cantidadGuardada === null ? null : String(cantidadGuardada))}>Cancelar</Button><Button type="submit" size="sm" disabled={pendiente}>{pendiente ? "Guardando…" : "Guardar"}</Button></div> : null}
+          {!soloLectura && cambios ? <div className="flex items-center gap-1"><Button type="button" size="sm" variant="outline" disabled={pendiente} onClick={() => { editar(null); setConflicto(null); setError(""); }}>Cancelar</Button><Button type="submit" size="sm" disabled={pendiente || ocupado || esperandoRevision}>{pendiente ? "Guardando…" : conflicto !== null ? "Guardar tras revisar" : "Guardar"}</Button></div> : null}
           <p className="text-xs text-muted-foreground">{cantidad !== "" && Number.isFinite(valor) ? formato(valor) : "Ingresa una cantidad"}</p>
         </div>
       </div>
       {!soloPreparacion ? <div className="flex items-center gap-2"><progress className="h-2 min-w-0 flex-1 accent-primary" aria-label={`Progreso de ${item.nombreProducto}`} max={100} value={Math.min(100, Math.max(0, Number.isFinite(valor) && item.cantidad > 0 ? valor / item.cantidad * 100 : 0))} /><span className="text-xs">{Number.isFinite(valor) ? valor : 0} / {item.cantidad} · {Math.round(Math.min(100, Math.max(0, Number.isFinite(valor) && item.cantidad > 0 ? valor / item.cantidad * 100 : 0)))}%</span></div> : null}
-      {(!soloPreparacion || error || guardado || cambios) ? <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{error || (soloPreparacion && cambios ? "Cambios sin guardar" : guardado ? `Cantidad guardada: ${formato(valor)}` : item.cantidadPreparada !== null ? `Cantidad guardada: ${formato(item.cantidadPreparada)}` : "Sin preparar: registra y guarda la cantidad cargada, incluso cero")}</p> : null}
+      {(!soloPreparacion || error || ultimoGuardado || cambios) ? <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{error || (soloPreparacion && cambios ? "Cambios sin guardar" : cantidadGuardada !== null ? `Cantidad guardada: ${formato(cantidadGuardada)}` : "Sin preparar: registra y guarda la cantidad cargada, incluso cero")}</p> : null}
+      {!soloLectura && conflicto !== null && <div className="text-xs">
+        <p>Cantidad vigente: {cantidadGuardada === null ? "Sin preparar" : formato(cantidadGuardada)}.</p>
+        {esperandoRevision && <Button type="button" variant="outline" size="sm" onClick={() => router.refresh()}>Actualizar pedido</Button>}
+        {!esperandoRevision && !cambios && <Button type="button" variant="outline" size="sm" onClick={() => { editar(null); setConflicto(null); setError(""); }}>Aceptar cantidad vigente</Button>}
+      </div>}
     </form>
   </li>;
 }

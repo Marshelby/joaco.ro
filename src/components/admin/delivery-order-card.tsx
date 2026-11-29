@@ -14,7 +14,7 @@ import { CheckCircle2, ChevronDown } from "lucide-react";
 
 import { OrderOperationalAction } from "@/components/admin/order-operational-action";
 import { PreparationItemControl } from "@/components/admin/preparation-item-control";
-import { PreparationCompactItemControl } from "@/components/admin/preparation-compact-item-control";
+import { GuardadoPreparacionPedido, PreparationCompactItemControl } from "@/components/admin/preparation-compact-item-control";
 import { PreparationStatusBadge } from "@/components/order/preparation-status-badge";
 import { OrderStatusBadge } from "@/components/admin/order-status-badge";
 import { CustomerQuickViewDialog } from "@/components/admin/customer-quick-view-dialog";
@@ -31,6 +31,10 @@ function valoresRevision(valores: Record<string, unknown>) {
   return `${valores.confirmado_explicito ? "LISTO" : "PENDIENTE"} · Cantidad preparada: ${cantidad == null ? "sin confirmación" : String(cantidad)} · Importe operativo: ${typeof importe === "number" ? formatCLP(importe) : "sin confirmación"}`;
 }
 
+export function contarProductosPreparados(pedido: PedidoEntregaAdmin) {
+  return pedido.items.filter(item => item.cantidadPreparada !== null && item.cantidadPreparada > 0 && item.cantidadPreparada >= item.cantidad).length;
+}
+
 export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, numeroPreparacion, rutaMultiple = false, soloLecturaRuta = false, contabilidad, soloPreparacion = false }: { pedido: PedidoEntregaAdmin; nombreEmisor?: string | null; operativa?: boolean; numeroPreparacion?: number; rutaMultiple?: boolean; soloLecturaRuta?: boolean; contabilidad?: ContabilidadRutaPedido | null; soloPreparacion?: boolean }) {
   const permisoPreparacion = obtenerPermisoTemporalPreparacion(pedido.fechaEntrega);
   const requierePreparacion = pedido.estado === "confirmado" || pedido.estado === "preparando";
@@ -43,7 +47,7 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
   const ContenedorProductos = "details";
   const ControlProducto = compacta ? PreparationCompactItemControl : PreparationItemControl;
   // El encabezado cuenta únicamente cantidades persistidas, sin depender de la confirmación final.
-  const preparados = pedido.items.filter((item) => item.cantidadPreparada !== null && item.cantidadPreparada > 0 && item.cantidadPreparada >= item.cantidad).length;
+  const preparados = contarProductosPreparados(pedido);
 
   const estadoCantidad = !pedido.items.length || pedido.items.some(i => i.cantidadPreparada === null)
     ? "Sin preparar" : pedido.items.every(i => i.cantidadPreparada === 0) ? "Cero registrado" : preparados === pedido.items.length ? "Listo" : "Parcial";
@@ -68,26 +72,29 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
   }
 
   if (soloPreparacion) return (
-    <li data-preparacion-pedido={pedido.id} className="overflow-hidden rounded-xl border border-border bg-card">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-        <span aria-label={`Parada ${numeroPreparacion}`} className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">{numeroPreparacion}</span>
-        <div className="min-w-0 flex-1">
-          <h3 className="break-words text-sm font-semibold">{pedido.nombreClienteSnapshot}</h3>
-          <p className="text-xs text-muted-foreground">Pedido {pedido.numeroPedido}</p>
+    <li data-preparacion-pedido={pedido.id} id={`preparacion-${pedido.id}`} className="scroll-mt-24 overflow-hidden rounded-xl border border-border bg-card">
+      <details className="group/preparacion motion-safe:[&::details-content]:transition-[block-size,content-visibility] motion-safe:[&::details-content]:transition-discrete motion-safe:[&::details-content]:[interpolate-size:allow-keywords] motion-safe:[&::details-content]:overflow-clip motion-safe:[&::details-content]:[block-size:0] motion-safe:open:[&::details-content]:[block-size:auto]">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+          <span aria-label={`Parada ${numeroPreparacion}`} className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">{numeroPreparacion}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words text-sm font-semibold">{pedido.nombreClienteSnapshot}</span>
+            <span className="block text-xs text-muted-foreground">Pedido {pedido.numeroPedido}</span>
+          </span>
+          <OrderStatusBadge estado={pedido.estado} />
+          <span className={`rounded-md px-2 py-1 text-xs font-semibold ${estadoCantidad === "Listo" ? "bg-emerald-100 text-emerald-900" : "bg-muted text-foreground"}`}>{estadoCantidad}</span>
+          <ChevronDown className="size-4 shrink-0 motion-safe:transition-transform group-open/preparacion:rotate-180 sm:order-last" aria-hidden="true" />
+          <span className="flex w-full items-center gap-2 text-xs text-muted-foreground sm:w-auto">
+            <progress className="h-1.5 min-w-0 flex-1 accent-primary sm:w-24" aria-label={`Preparación de ${pedido.numeroPedido}`} max={Math.max(pedido.items.length, 1)} value={preparados} />
+            <span>{preparados}/{pedido.items.length} preparados</span>
+          </span>
+        </summary>
+        <div className="border-t border-border px-3">
+          {pedido.items.length ? <GuardadoPreparacionPedido><ul className="divide-y divide-border">
+            {pedido.items.map(item => <PreparationCompactItemControl key={item.id} item={item} version={pedido.versionPreparacion} soloPreparacion soloLectura={!((pedido.estado === "preparando" || (compacta && pedido.estado === "confirmado")) && permisoPreparacion.permitida && !soloLecturaRuta)} />)}
+          </ul></GuardadoPreparacionPedido> : <p className="py-3 text-sm text-muted-foreground">No hay productos registrados en este pedido.</p>}
+          {pedido.contextoEntrega.disponible && pedido.contextoEntrega.observacion ? <p className="border-t border-border py-2 text-xs text-muted-foreground whitespace-pre-wrap break-words"><span className="font-semibold">Observación: </span>{pedido.contextoEntrega.observacion.texto}</p> : null}
         </div>
-        <span className={`rounded-md px-2 py-1 text-xs font-semibold ${estadoCantidad === "Listo" ? "bg-emerald-100 text-emerald-900" : "bg-muted text-foreground"}`}>{estadoCantidad}</span>
-        <div className="flex w-full items-center gap-2 text-xs text-muted-foreground sm:w-auto">
-          <progress className="h-1.5 min-w-0 flex-1 accent-primary sm:w-24" aria-label={`Preparación de ${pedido.numeroPedido}`} max={Math.max(pedido.items.length, 1)} value={preparados} />
-          <span>{preparados}/{pedido.items.length} preparados</span>
-        </div>
-      </header>
-      <div id={`preparacion-${pedido.id}`} className="scroll-mt-24 px-3">
-        {pedido.items.length ? <ul className="divide-y divide-border">
-          {/* El guardado de otra línea actualiza la versión sin reiniciar este campo. */}
-          {pedido.items.map(item => <PreparationCompactItemControl key={`${item.id}-${item.cantidadPreparada}`} item={item} version={pedido.versionPreparacion} soloPreparacion soloLectura={!((pedido.estado === "preparando" || (compacta && pedido.estado === "confirmado")) && permisoPreparacion.permitida && !soloLecturaRuta)} />)}
-        </ul> : <p className="py-3 text-sm text-muted-foreground">No hay productos registrados en este pedido.</p>}
-        {pedido.contextoEntrega.disponible && pedido.contextoEntrega.observacion ? <p className="border-t border-border py-2 text-xs text-muted-foreground whitespace-pre-wrap break-words"><span className="font-semibold">Observación: </span>{pedido.contextoEntrega.observacion.texto}</p> : null}
-      </div>
+      </details>
     </li>
   );
 
@@ -156,13 +163,13 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
             <div className="mt-3 min-w-0 rounded-lg bg-muted/50 p-3">
               <h4 className="text-sm font-semibold text-foreground">Productos</h4>
               {pedido.items.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No hay productos registrados en este pedido.</p> : (
-                <ul className="mt-2 divide-y divide-border">
+                <GuardadoPreparacionPedido><ul className="mt-2 divide-y divide-border">
                   {pedido.items.map((item) => (pedido.estado === "preparando" || (compacta && pedido.estado === "confirmado")) && permisoPreparacion.permitida && !soloLecturaRuta ? (
-                    <li key={`${item.id}-${pedido.versionPreparacion}`} className="list-none"><ul><ControlProducto item={item} version={pedido.versionPreparacion} /></ul></li>
+                    <li key={item.id} className="list-none"><ul><ControlProducto item={item} version={pedido.versionPreparacion} /></ul></li>
                   ) : (
                     <DeliveryProductDetail key={item.id} item={item} contexto={pedido.contextoEntrega} />
                   ))}
-                </ul>
+                </ul></GuardadoPreparacionPedido>
               )}
               <DeliveryOrderTotals pedido={pedido} />
             </div>

@@ -4,7 +4,7 @@ import { hasQuantityPrecision } from "@/lib/cart-quantity";
 import { revalidatePath } from "next/cache";
 import { crearClienteSupabaseServidor } from "@/lib/supabase/server";
 
-export async function guardarAvancePreparacion(datos: FormData): Promise<{ error?: string; guardado?: boolean }> {
+export async function guardarAvancePreparacion(datos: FormData): Promise<{ version: number } | { error: string; conflicto?: boolean }> {
   const cantidadTexto = String(datos.get("cantidadPreparada") ?? "").trim();
   const cantidad = Number(cantidadTexto);
   const versionTexto = String(datos.get("version") ?? "");
@@ -26,7 +26,7 @@ export async function guardarAvancePreparacion(datos: FormData): Promise<{ error
     if (error) return { error: "No fue posible iniciar la preparación. Revisa la fecha y tus permisos." };
   }
   // La RPC verifica el permiso administrativo y todas las reglas bajo locks.
-  const { error } = await supabase.rpc("guardar_avance_producto_preparado", {
+  const { data, error } = await supabase.rpc("guardar_avance_producto_preparado", {
     p_item_pedido_id: itemId, p_cantidad: cantidad,
     p_version_esperada: version, p_clave: clave,
   });
@@ -40,13 +40,22 @@ export async function guardarAvancePreparacion(datos: FormData): Promise<{ error
       CANTIDAD_PREPARADA_DEBE_SER_ENTERA: "Esta presentación requiere una cantidad entera.",
       CANTIDAD_PREPARADA_INVALIDA: "Ingresa una cantidad válida, cero o mayor, con hasta tres decimales.",
     };
-    return { error: mensajes[error.message] ?? "No fue posible guardar el avance." };
+    const conflicto = error.message === "VERSION_OPERATIVA_CONFLICTO";
+    if (conflicto) {
+      revalidatePath("/admin/rutas");
+      revalidatePath("/admin/pedidos/entregas/[fecha]", "page");
+    }
+    if (!error.code) throw new Error("No se pudo verificar el guardado.");
+    return { error: mensajes[error.message] ?? "No fue posible guardar el avance.", conflicto };
+  }
+  if (data?.resultado?.guardado !== true || !Number.isSafeInteger(data.version) || data.version !== version + 1) {
+    throw new Error("No se pudo verificar la versión del guardado.");
   }
   revalidatePath("/admin/rutas");
   revalidatePath("/admin/pedidos");
   revalidatePath(`/admin/pedidos/detalle/${item.pedido_id}`);
   revalidatePath("/admin/pedidos/entregas/[fecha]", "page");
-  return { guardado: true };
+  return { version: data.version };
 }
 
 export async function confirmarPreparacionRuta(datos: FormData): Promise<{ error?: string; confirmado?: boolean }> {

@@ -8,7 +8,7 @@ import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-
 import { cargarFotoPublicidad } from "./fotografias";
 import { dimensionesPublicidad, type IdPlantilla } from "./opciones";
 import { composiciones, ErrorPublicidad, zonasPublicidad, type Caja } from "./plantillas";
-import { ajustarTexto } from "./tipografia";
+import { ajustarTexto, type OpcionesTipograficas } from "./tipografia";
 
 type Linea = DetallePromocion["componentes"][number];
 type Colores = typeof composiciones[IdPlantilla]["colores"];
@@ -74,7 +74,7 @@ function centrar(imagen: { data: Buffer; info: { width: number; height: number }
   };
 }
 
-async function texto(caja: Caja, valor: string, max: number, min: number, color: string, opciones?: Parameters<typeof ajustarTexto>[5]) {
+async function texto(caja: Caja, valor: string, max: number, min: number, color: string, opciones?: OpcionesTipograficas) {
   const imagen = await ajustarTexto(valor, caja.w, caja.h, max, min, color, opciones);
   if (!imagen) throw new ErrorPublicidad(`Este texto no cabe con un tamaño legible en la plantilla: «${valor}».`);
   return centrar(imagen, caja);

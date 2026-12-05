@@ -6,6 +6,12 @@ import sharp from "sharp";
 import { ErrorPublicidad } from "./plantillas";
 import cobertura from "./fuentes/cobertura.json";
 
+export type OpcionesTipograficas = {
+  negrita?: boolean;
+  envolver?: boolean;
+  tachado?: boolean;
+};
+
 function leerIntervalos(caracteres: string) {
   return caracteres.split(" ").map((intervalo) => {
     const [primero, ultimo = primero] = intervalo.split("-");
@@ -24,7 +30,7 @@ function escapar(texto: string) {
 
 export async function ajustarTexto(valor: string, ancho: number, alto: number, max: number, min: number, color: string, {
   negrita = true, envolver = false, tachado = false,
-} = {}) {
+}: OpcionesTipograficas = {}) {
   const normalizado = valor.normalize("NFC");
   const disponibles = negrita ? intervalos.negrita : intervalos.regular;
   for (const caracter of normalizado) {

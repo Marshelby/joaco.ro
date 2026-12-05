@@ -5,11 +5,14 @@ import { tonoJornada } from "@/components/admin/jornada-colores";
 import { PageHeader } from "@/components/shared/page-header";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
-import { obtenerDetallePromocion } from "@/lib/admin/promociones";
+import { obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
 import { dineroPromocion, uuidPromocion } from "@/lib/admin/promociones-modelo";
+import { rutaPublicidad } from "@/lib/admin/publicidad-promociones/opciones";
+import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 
 import { EstadoPromocion } from "../estado-promocion";
-import { PreciosPromocion } from "../precios-promocion";
+import { FotoProducto } from "../foto-producto";
+import { AsignacionesPromocion, PrecioPromocion } from "../precios-promocion";
 
 export const metadata: Metadata = { title: "Detalle de promoción" };
 
@@ -30,15 +33,19 @@ export default async function DetallePromocionPage({ params, searchParams }: {
   if (!detalle) notFound();
 
   const { activaId, version, componentes, historial, revision } = detalle;
+  const fotos = await obtenerFotosComponentesPromocion(componentes.map((linea) => linea.producto_id));
   const activa = activaId !== null;
   const versionEstado = activa ? historial.find((item) => item.id === activaId) : historial.find((item) => item.publicadaEn);
-  const estadoVersion = version?.id === activaId ? "Vigente" : version?.publicadaEn ? "Publicada" : "Borrador";
+  const estadoVersion = version && version.id === activaId ? "Vigente" : version?.publicadaEn ? "Publicada" : "Borrador";
 
   return (
     <div className="space-y-6">
       <PageHeader title={version?.nombre ?? "Promoción sin versión"} className="wrap-anywhere"
         actions={<div className="flex flex-wrap gap-2">
           <ActionLink href={ROUTES.adminPromotions} variant="secondary">Volver</ActionLink>
+          {version?.publicadaEn ? (
+            <ActionLink href={rutaPublicidad(id, version.id)} variant="secondary">Generar imagen publicitaria</ActionLink>
+          ) : null}
           <ActionLink href={ROUTES.adminPromotionEdit(id)}>Editar promoción</ActionLink>
         </div>} />
 
@@ -46,8 +53,19 @@ export default async function DetallePromocionPage({ params, searchParams }: {
         <p role="status" className="rounded-lg border border-border bg-primary/10 px-4 py-3 text-sm">Versión {version.numero} publicada.</p>
       ) : null}
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <section className={panel} aria-labelledby="composicion-version">
+      <div className="grid items-start gap-4 xl:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <section className={`${panel} xl:col-start-2 xl:row-start-1`} aria-labelledby="precio-version">
+          <h2 id="precio-version" className="font-semibold">Precio del pack</h2>
+          <PrecioPromocion resumen={version?.resumen ?? null} />
+          {version ? (
+            <p className="text-sm text-muted-foreground">
+              {version.modalidad === "porcentaje" ? `Descuento configurado · ${version.valor.replace(".", ",")}%` : `Precio final configurado · ${dineroPromocion(version.valor)}`}
+            </p>
+          ) : null}
+          <AsignacionesPromocion componentes={componentes} />
+        </section>
+
+        <section className={`${panel} xl:col-start-1 xl:row-span-2 xl:row-start-1`} aria-labelledby="composicion-version">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${activa ? tonoJornada.completado : tonoJornada.informativo}`}>
               {activa ? "Promoción activa" : "Promoción inactiva"}
@@ -59,16 +77,26 @@ export default async function DetallePromocionPage({ params, searchParams }: {
             <EstadoPromocion id={id} versionId={versionEstado.id} revision={revision} numero={versionEstado.numero}
               nombre={versionEstado.nombre} activa={activa} />
           ) : <p className="text-sm text-muted-foreground">La activación requiere una versión publicada.</p>}
-          <h2 id="composicion-version" className="border-t border-border pt-4 font-semibold">Composición y precios</h2>
-          {version ? (
-            <p className="text-sm text-muted-foreground">
-              {version.modalidad === "porcentaje" ? `Descuento configurado · ${version.valor.replace(".", ",")}%` : `Precio final configurado · ${dineroPromocion(version.valor)}`}
-            </p>
-          ) : null}
-          <PreciosPromocion componentes={componentes} resumen={version?.resumen ?? null} />
+          <h2 id="composicion-version" className="border-t border-border pt-4 font-semibold">Composición del pack</h2>
+          {componentes.length ? (
+            <ol className="divide-y divide-border rounded-lg border border-border">
+              {componentes.map((linea) => (
+                <li key={linea.posicion} className="flex items-start gap-2 p-2.5 text-sm">
+                  <FotoProducto ruta={fotos.get(linea.producto_id)} />
+                  <div className="min-w-0 flex-1 wrap-anywhere">
+                    <p className="font-semibold">{linea.nombre_producto_snapshot}</p>
+                    <p className="text-xs text-muted-foreground">{linea.nombre_presentacion_snapshot}</p>
+                    <p className="mt-1 text-xs font-medium tabular-nums">
+                      {formatearCantidadPreparacionEntrega(Number(linea.cantidad), linea.nombre_presentacion_snapshot, linea.unidad_snapshot, linea.modo_cantidad_snapshot)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="text-sm text-muted-foreground">Sin componentes registrados.</p>}
         </section>
 
-        <section className={panel} aria-labelledby="historial-versiones">
+        <section className={`${panel} xl:col-start-2 xl:row-start-2`} aria-labelledby="historial-versiones">
           <h2 id="historial-versiones" className="font-semibold">Historial de versiones</h2>
           {historial.length ? (
             <ol className="divide-y divide-border rounded-lg border border-border">
@@ -78,7 +106,7 @@ export default async function DetallePromocionPage({ params, searchParams }: {
                     href={`${ROUTES.adminPromotionDetail(id)}?version=${item.id}`}
                     aria-current={version?.id === item.id ? "page" : undefined}
                     variant="quiet"
-                    className={`flex w-full flex-wrap justify-between gap-x-4 gap-y-1 p-3 text-left ${version?.id === item.id ? "bg-primary/10" : ""}`}
+                    className={`flex w-full flex-wrap justify-between gap-x-4 gap-y-1 p-3 text-left wrap-anywhere ${version?.id === item.id ? "bg-primary/10" : ""}`}
                   >
                     <div className="min-w-0 wrap-anywhere">
                       <p>Versión {item.numero} · {item.nombre}</p>

@@ -52,7 +52,7 @@ export type DetallePromocion = {
     publicadaEn: string | null;
     resumen: ResumenPrecio | null;
   } | null;
-  componentes: ComponentePromocion[];
+  componentes: (ComponentePromocion & { producto_id: string })[];
   historial: {
     id: string;
     numero: number;
@@ -83,13 +83,4 @@ const moneda = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CL
 
 export function dineroPromocion(valor: string | null) {
   return valor === null ? "—" : moneda.format(BigInt(valor));
-}
-
-export function importesPromocion(resumen: ResumenPrecio | null) {
-  return [
-    { etiqueta: "Subtotal original", valor: dineroPromocion(resumen?.total_original_clp ?? null) },
-    { etiqueta: "Precio promocional", valor: dineroPromocion(resumen?.total_promocional_clp ?? null), destacado: true },
-    { etiqueta: "Ahorro (CLP)", valor: dineroPromocion(resumen?.ahorro_clp ?? null) },
-    { etiqueta: "Descuento efectivo", valor: resumen ? `${resumen.descuento_efectivo_porcentaje.replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1").replace(".", ",")}%` : "—" },
-  ];
 }

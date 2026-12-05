@@ -4,11 +4,11 @@ import type { DetallePromocion, PresentacionCatalogo, ResumenPrecio } from "@/li
 import { obtenerIdentidadAdmin } from "@/lib/admin/sesion";
 import type { ModoCantidadSnapshot } from "@/lib/order-preparation";
 
-const proyecto = "https://gxmkrerhuuzeeupjliap.supabase.co";
+export const proyectoSupabasePromociones = "https://gxmkrerhuuzeeupjliap.supabase.co";
 const tamanoLote = 100;
 
 export function exigirIdentidadAdminPromociones() {
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "") !== proyecto) {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "") !== proyectoSupabasePromociones) {
     throw new Error("Promociones requiere el proyecto Supabase de Hidro Leufú.");
   }
   return obtenerIdentidadAdmin();
@@ -17,6 +17,9 @@ export function exigirIdentidadAdminPromociones() {
 export async function exigirSesionAdminPromociones() {
   return (await exigirIdentidadAdminPromociones()).supabase;
 }
+
+type ClientePromociones = Awaited<ReturnType<typeof exigirSesionAdminPromociones>>;
+type LecturaPromociones = { signal: AbortSignal; supabase: ClientePromociones };
 
 type Version = {
   id: string;
@@ -38,6 +41,7 @@ type Promocion = {
 type Componente = {
   id: string;
   promocion_version_id: string;
+  productos: { ruta_imagen: string | null } | null;
   posicion: number;
   nombre_producto_snapshot: string;
   nombre_presentacion_snapshot: string;
@@ -103,7 +107,7 @@ export async function listarPromociones(busqueda: string, estado: "todas" | "act
     let ultimoId: string | undefined;
     while (true) {
       const consulta = supabase.from("promocion_componentes")
-        .select("id,promocion_version_id,posicion,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,modo_cantidad_snapshot,cantidad")
+        .select("id,promocion_version_id,posicion,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,modo_cantidad_snapshot,cantidad,productos(ruta_imagen)")
         .in("promocion_version_id", lote)
         .order("id")
         .limit(tamanoLote);
@@ -131,12 +135,13 @@ export async function listarPromociones(busqueda: string, estado: "todas" | "act
   };
 }
 
-export async function obtenerDetallePromocion(id: string, version: string | null = null) {
-  const supabase = await exigirSesionAdminPromociones();
-  const { data, error } = await supabase.rpc("detalle_promocion_admin", {
+export async function obtenerDetallePromocion(id: string, version: string | null = null, lectura?: LecturaPromociones) {
+  const supabase = lectura?.supabase ?? await exigirSesionAdminPromociones();
+  const consulta = supabase.rpc("detalle_promocion_admin", {
     p_promocion: id,
     p_version: version,
   });
+  const { data, error } = await (lectura ? consulta.abortSignal(lectura.signal) : consulta);
   if (error) throw new Error("No se pudo consultar el detalle de la promoción.", { cause: error });
   return data as DetallePromocion | null;
 }
@@ -153,4 +158,22 @@ export async function obtenerCatalogoPromociones() {
     if (lote.length < 200) return catalogo;
     cursor = lote[lote.length - 1].id;
   }
+}
+
+export async function obtenerFotosComponentesPromocion(productos: string[], lectura?: LecturaPromociones) {
+  const fotos = new Map<string, string | null>();
+  if (!productos.length) return fotos;
+
+  const supabase = lectura?.supabase ?? await exigirSesionAdminPromociones();
+  const consulta = supabase.from("productos")
+    .select("id,ruta_imagen")
+    .in("id", [...new Set(productos)]);
+  const { data, error } = await (lectura ? consulta.abortSignal(lectura.signal) : consulta);
+  if (error) {
+    console.error("No se pudieron consultar las fotos de la promoción.", error.code);
+    return fotos;
+  }
+
+  for (const producto of data) fotos.set(producto.id, producto.ruta_imagen);
+  return fotos;
 }

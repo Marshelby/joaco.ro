@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { CatalogImage } from "@/components/media/catalog-image";
+import { Check, Minus, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmationDialog, useConfirmation } from "@/components/ui/confirmation-dialog";
 import { ROUTES } from "@/config/routes";
@@ -13,9 +13,11 @@ import {
 } from "@/lib/admin/promociones-modelo";
 
 import { cotizarPromocion, publicarPromocion } from "./actions";
-import { PreciosPromocion } from "./precios-promocion";
+import { FotoProducto } from "./foto-producto";
+import { AsignacionesPromocion, PrecioPromocion } from "./precios-promocion";
 
-type Linea = DatosPromocion["componentes"][number] & { clave: number; etiqueta?: string };
+type ReferenciaProducto = { nombre: string; presentacion: string; ruta?: string | null };
+type Linea = DatosPromocion["componentes"][number] & { clave: number; referencia?: ReferenciaProducto };
 type Entrada = Omit<DatosPromocion, "componentes"> & { componentes: Linea[] };
 type ResultadoVista = { clave: string; vista?: VistaPrevia; mensaje?: string };
 type Confirmacion = {
@@ -25,7 +27,9 @@ type Confirmacion = {
   firma: string;
 };
 
-const panel = "min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5";
+const panel = "min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4";
+const escritorioAlto = "@min-[54rem]:[@media(min-height:48rem)]:sticky @min-[54rem]:[@media(min-height:48rem)]:top-4 @min-[54rem]:[@media(min-height:48rem)]:max-h-[calc(100dvh-2rem)]";
+const salto = "inline-flex min-h-11 items-center rounded text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring @min-[54rem]:hidden";
 const vacio: DatosPromocion = {
   nombre: "", descripcion: "", modalidad: "porcentaje", valor: "",
   activar: true, componentes: [],
@@ -35,50 +39,56 @@ function normalizar(texto: string) {
   return texto.toLocaleLowerCase("es-CL").normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-function Foto({ presentacion }: { presentacion: PresentacionCatalogo }) {
-  return (
-    <div className="relative size-12 shrink-0 overflow-hidden rounded-md bg-muted">
-      <CatalogImage
-        image={presentacion.ruta_imagen ? { src: presentacion.ruta_imagen, alt: "", fit: "contain" } : undefined}
-        fallback="package" sizes="48px" fallbackIconClassName="size-5 sm:size-5"
-      />
-    </div>
-  );
-}
-
-function ProductoCatalogo({ opciones, agregar }: {
+function ProductoCatalogo({ opciones, agregar, seleccionadas, bloqueado, termino }: {
   opciones: PresentacionCatalogo[];
   agregar: (id: string) => void;
+  seleccionadas: Set<string>;
+  bloqueado: boolean;
+  termino: string;
 }) {
   const producto = opciones[0];
   const [elegida, setElegida] = useState("");
-  const actual = opciones.find((opcion) => opcion.id === elegida) ?? producto;
+  const actual = opciones.find((opcion) => opcion.id === elegida)
+    ?? opciones.find((opcion) => normalizar(`${opcion.producto} ${opcion.nombre}`).includes(termino))
+    ?? producto;
+  const enPack = seleccionadas.has(actual.id);
+
   return (
-    <li className="space-y-2 p-3">
-      <div className="flex items-center gap-3">
-        <Foto presentacion={producto} />
-        <p className="min-w-0 text-sm font-semibold wrap-anywhere">{producto.producto}</p>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <select
-          aria-label={`Presentación de ${producto.producto}`}
-          value={actual.id}
-          onChange={(event) => setElegida(event.target.value)}
-          className={campoPromocion}
-        >
-          {opciones.map((opcion) => (
-            <option key={opcion.id} value={opcion.id}>{opcion.nombre} · {dineroPromocion(opcion.precio_final)}</option>
-          ))}
-        </select>
-        <Button type="button" variant="outline" onClick={() => agregar(actual.id)}>Agregar</Button>
+    <li className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+      <FotoProducto ruta={producto.ruta_imagen} portada />
+      <div className="flex flex-1 flex-col gap-2 p-2.5">
+        <h3 className="text-sm leading-snug font-semibold wrap-anywhere">{producto.producto}</h3>
+        <div className="mt-auto space-y-2">
+          {opciones.length > 1 ? (
+            <select aria-label={`Presentación de ${producto.producto}`} value={actual.id}
+              onChange={(event) => setElegida(event.target.value)} className={campoPromocion}>
+              {opciones.map((opcion) => (
+                <option key={opcion.id} value={opcion.id}>{opcion.nombre} · {dineroPromocion(opcion.precio_final)}</option>
+              ))}
+            </select>
+          ) : null}
+          <p className="text-xs text-muted-foreground wrap-anywhere">{actual.nombre}</p>
+          <p className="text-sm font-semibold tabular-nums wrap-anywhere">
+            {dineroPromocion(actual.precio_final)} <span className="text-xs font-normal text-muted-foreground">/ {actual.fraccionable ? "kg" : "presentación"}</span>
+          </p>
+          <Button type="button" variant="outline" className="w-full gap-1 px-1 aria-disabled:bg-primary/5 aria-disabled:text-muted-foreground" disabled={bloqueado || enPack} focusableWhenDisabled={!bloqueado}
+            aria-label={`${enPack ? "En el pack" : "Agregar"}: ${producto.producto}, ${actual.nombre}`} onClick={() => agregar(actual.id)}>
+            {enPack ? <Check aria-hidden="true" /> : <Plus aria-hidden="true" />}
+            {enPack ? "En el pack" : "Agregar"}
+          </Button>
+        </div>
       </div>
     </li>
   );
 }
 
+function formatoCantidad(fraccionable?: boolean) {
+  return fraccionable ? /^\d{1,9}(\.\d{1,3})?$/ : /^\d{1,9}(\.0{1,3})?$/;
+}
+
 export function FormularioPromocion({ catalogo, inicial, destino, administrador }: {
   catalogo: PresentacionCatalogo[];
-  inicial?: DatosPromocion & { etiquetas: string[] };
+  inicial?: DatosPromocion & { referencias: ReferenciaProducto[] };
   destino: DestinoEdicion | null;
   administrador: string;
 }) {
@@ -86,11 +96,11 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
   const confirmacion = useConfirmation();
   const [entrada, setEntrada] = useState<Entrada>(() => ({
     ...(inicial ?? vacio),
-    componentes: (inicial?.componentes ?? []).map((linea, clave) => ({ ...linea, clave, etiqueta: inicial?.etiquetas[clave] })),
+    componentes: (inicial?.componentes ?? []).map((linea, clave) => ({ ...linea, clave, referencia: inicial?.referencias[clave] })),
   }));
   const siguienteClave = useRef(entrada.componentes.length);
   const [busqueda, setBusqueda] = useState("");
-  const [limite, setLimite] = useState(6);
+  const listaCatalogo = useRef<HTMLDivElement>(null);
   const [intento, setIntento] = useState(0);
   const [previsualizacion, setPrevisualizacion] = useState<ResultadoVista | null>(null);
   const [mensaje, setMensaje] = useState<{ texto: string; error?: boolean } | null>(null);
@@ -143,7 +153,7 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
   }), [entrada]);
   const clave = JSON.stringify(datos);
   const cantidadInvalida = datos.componentes.some(({ presentacion_id, cantidad }) => {
-    const formato = disponibles.get(presentacion_id)?.fraccionable ? /^\d{1,9}(\.\d{1,3})?$/ : /^\d{1,9}(\.0{1,3})?$/;
+    const formato = formatoCantidad(disponibles.get(presentacion_id)?.fraccionable);
     return !formato.test(cantidad) || Number(cantidad) <= 0;
   });
   const validacion = !datos.componentes.length ? "Agrega al menos una presentación del catálogo."
@@ -239,125 +249,186 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
     }
   }
 
+  const seleccionadas = new Set(entrada.componentes.map((linea) => linea.presentacion_id));
+
+  function cambiarCantidad(claveLinea: number, cantidad: string) {
+    actualizar({ componentes: entrada.componentes.map((linea) => linea.clave === claveLinea ? { ...linea, cantidad } : linea) });
+  }
+
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-      <fieldset disabled={bloqueado} className="min-w-0 space-y-5">
-        <legend className="sr-only">Configuración de la promoción</legend>
-        <section className={panel}>
-          <h2 className="font-semibold">Datos de la promoción</h2>
-          <label className="block space-y-1 text-sm font-medium">
-            <span>Nombre</span>
-            <input className={campoPromocion} value={entrada.nombre} maxLength={120} required onChange={(event) => actualizar({ nombre: event.target.value })} />
-          </label>
-          <label className="block space-y-1 text-sm font-medium">
-            <span>Descripción</span>
-            <textarea className={campoPromocion} value={entrada.descripcion} rows={3} maxLength={2000} onChange={(event) => actualizar({ descripcion: event.target.value })} />
-          </label>
-        </section>
+    <div className="@container">
+      <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <fieldset disabled={bloqueado} className="min-w-0 space-y-4">
+          <legend className="sr-only">Configuración de la promoción</legend>
+          <section className={panel}>
+            <h2 className="font-semibold">Datos de la promoción</h2>
+            <label className="block space-y-1 text-sm font-medium">
+              <span>Nombre</span>
+              <input className={campoPromocion} value={entrada.nombre} maxLength={120} required onChange={(event) => actualizar({ nombre: event.target.value })} />
+            </label>
+            <label className="block space-y-1 text-sm font-medium">
+              <span>Descripción</span>
+              <textarea className={campoPromocion} value={entrada.descripcion} rows={2} maxLength={2000} onChange={(event) => actualizar({ descripcion: event.target.value })} />
+            </label>
+          </section>
 
-        <section className={panel}>
-          <h2 className="font-semibold">Catálogo</h2>
-          <label className="block space-y-1 text-sm font-medium">
-            <span>Buscar por producto o presentación</span>
-            <input type="search" maxLength={120} value={busqueda} className={campoPromocion} onChange={(event) => { setBusqueda(event.target.value); setLimite(6); }} />
-          </label>
-          {resultados.length ? (
-            <>
-              <ul className="divide-y divide-border rounded-lg border border-border">
-                {resultados.slice(0, limite).map((grupo) => <ProductoCatalogo key={grupo[0].producto_id} opciones={grupo} agregar={agregar} />)}
-              </ul>
-              {resultados.length > limite ? <Button type="button" variant="outline" onClick={() => setLimite(limite + 6)}>Ver más productos</Button> : null}
-            </>
-          ) : <p className="text-sm text-muted-foreground">{catalogo.length ? "Sin coincidencias." : "No hay presentaciones disponibles en el catálogo."}</p>}
-        </section>
+          <section className={panel} aria-labelledby="titulo-catalogo">
+            <div className="flex flex-wrap items-center justify-between gap-x-3">
+              <h2 id="titulo-catalogo" tabIndex={-1} className="font-semibold">Catálogo</h2>
+              <a href="#titulo-pack" className={salto}>Ir al pack ({entrada.componentes.length})</a>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="buscar-catalogo-promocion" className="block text-sm font-medium">Buscar por producto o presentación</label>
+              <div className="relative">
+                <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                <input id="buscar-catalogo-promocion" type="search" maxLength={120} value={busqueda} className={`${campoPromocion} pl-9`} onChange={(event) => {
+                  setBusqueda(event.target.value);
+                  if (listaCatalogo.current) listaCatalogo.current.scrollTop = 0;
+                }} />
+              </div>
+            </div>
+            <p aria-live="polite" className="text-xs text-muted-foreground">
+              {resultados.length ? `${resultados.length} ${resultados.length === 1 ? "producto" : "productos"}` : catalogo.length ? "Sin coincidencias." : "No hay presentaciones disponibles en el catálogo."}
+            </p>
+            {resultados.length ? (
+              <div ref={listaCatalogo} role="region" aria-label="Resultados del catálogo" tabIndex={0}
+                className="max-h-[min(26rem,55dvh)] overflow-y-auto rounded-lg p-1 focus-visible:outline-2 focus-visible:outline-ring @min-[54rem]:max-h-[min(38rem,65dvh)]">
+                <ul className="grid gap-2 @min-[17rem]:grid-cols-2 @min-[66rem]:grid-cols-3">
+                  {resultados.map((grupo) => (
+                    <ProductoCatalogo key={grupo[0].producto_id} opciones={grupo} agregar={agregar} seleccionadas={seleccionadas} bloqueado={bloqueado} termino={termino} />
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </section>
+        </fieldset>
 
-        <section className={panel}>
-          <div>
-            <h2 className="font-semibold">Composición del pack</h2>
-            <p className="text-sm text-muted-foreground">Usa una presentación para una promoción por cantidad o agrega más para armar un combo.</p>
+        <aside aria-labelledby="titulo-pack" className={`flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3 sm:p-4 ${escritorioAlto}`}>
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <h2 id="titulo-pack" tabIndex={-1} className="font-semibold">Composición del pack</h2>
+            <a href="#titulo-catalogo" className={salto}>Volver al catálogo</a>
           </div>
-          {entrada.componentes.length ? (
-            <ol className="divide-y divide-border rounded-lg border border-border">
-              {entrada.componentes.map((linea, indice) => {
-                const item = disponibles.get(linea.presentacion_id);
-                const unidad = item?.fraccionable ? "kg" : item?.cerrada ? "presentaciones" : "unidades";
-                return (
-                  <li key={linea.clave} className="grid items-end gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_8rem_auto]">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {item ? <Foto presentacion={item} /> : null}
-                      <div className="min-w-0 text-sm wrap-anywhere">
-                        <p className="font-medium">{item?.producto ?? linea.etiqueta ?? `Componente ${indice + 1}`}</p>
-                        <p className={item ? "text-muted-foreground" : "text-destructive"}>{item?.nombre ?? "Presentación fuera del catálogo disponible"}</p>
-                      </div>
-                    </div>
-                    <label className="grid gap-1 text-xs font-medium">
-                      <span>{item ? `Cantidad (${unidad})` : "Cantidad"}</span>
-                      <input className={campoPromocion} inputMode={item?.fraccionable ? "decimal" : "numeric"} maxLength={13} value={linea.cantidad}
-                        aria-label={`Cantidad del componente ${indice + 1}`} disabled={!item}
-                        onChange={(event) => actualizar({ componentes: entrada.componentes.map((e) => e.clave === linea.clave ? { ...e, cantidad: event.target.value } : e) })} />
-                    </label>
-                    <Button type="button" variant="outline" aria-label={`Retirar componente ${indice + 1}`}
-                      onClick={() => actualizar({ componentes: entrada.componentes.filter((e) => e.clave !== linea.clave) })}>Retirar</Button>
-                  </li>
-                );
-              })}
-            </ol>
-          ) : <p className="text-sm text-muted-foreground">Aún no hay componentes.</p>}
-        </section>
+          <div className="min-h-0 space-y-3 p-1 @min-[54rem]:[@media(min-height:48rem)]:overflow-y-auto">
+            <fieldset disabled={bloqueado} className="min-w-0 space-y-3">
+              <legend className="sr-only">Componentes y precio</legend>
+              {entrada.componentes.length ? (
+                <div role="region" aria-label="Componentes seleccionados" tabIndex={0}
+                  className="max-h-[min(17rem,38dvh)] overflow-y-auto rounded-lg border border-border p-1 focus-visible:outline-2 focus-visible:outline-ring">
+                  <ol className="divide-y divide-border">
+                    {entrada.componentes.map((linea, indice) => {
+                      const item = disponibles.get(linea.presentacion_id);
+                      const nombre = item?.producto ?? linea.referencia?.nombre ?? `Componente ${indice + 1}`;
+                      const unidad = item?.fraccionable ? "kg" : item?.cerrada ? "presentaciones" : "unidades";
+                      const presentacion = item?.nombre ?? linea.referencia?.presentacion;
+                      const etiqueta = presentacion ? `${nombre}, ${presentacion}` : nombre;
+                      const cotizada = vista?.cotizacion.componentes[indice];
+                      const cantidad = linea.cantidad.trim().replace(",", ".");
+                      const escala = item?.fraccionable ? 1000 : 1;
+                      const valor = formatoCantidad(item?.fraccionable).test(cantidad) ? Math.round(Number(cantidad) * escala) : 0;
+                      const maximo = 1_000_000_000 * escala - 1;
 
-        <section className={panel}>
-          <h2 className="font-semibold">Precio y publicación</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-sm font-medium">
-              <span>Modalidad</span>
-              <select value={entrada.modalidad} className={campoPromocion} onChange={(event) => actualizar({ modalidad: event.target.value as Modalidad, valor: "" })}>
-                <option value="porcentaje">Descuento porcentual</option>
-                <option value="precio_final">Precio final del pack</option>
-              </select>
-            </label>
-            <label className="grid gap-1 text-sm font-medium">
-              <span>{entrada.modalidad === "porcentaje" ? "Descuento (%)" : "Precio final (CLP)"}</span>
-              <input className={campoPromocion} maxLength={entrada.modalidad === "porcentaje" ? 103 : 19}
-                inputMode={entrada.modalidad === "porcentaje" ? "decimal" : "numeric"}
-                value={entrada.valor} onChange={(event) => actualizar({ valor: event.target.value })} />
-            </label>
+                      return (
+                        <li key={linea.clave} className="space-y-1.5 px-1.5 py-2 text-sm">
+                          <div className="flex min-w-0 items-start gap-2">
+                            <FotoProducto ruta={item?.ruta_imagen ?? linea.referencia?.ruta} />
+                            <div className="min-w-0 flex-1 wrap-anywhere">
+                              <p className="font-semibold">{nombre}</p>
+                              {presentacion ? <p className="text-xs text-muted-foreground">{presentacion}</p> : null}
+                              {item ? (
+                                <p className="text-xs text-muted-foreground tabular-nums">
+                                  {dineroPromocion(cotizada?.precio_final_unitario_original_clp ?? item.precio_final)} / {item.fraccionable ? "kg" : "presentación"}
+                                </p>
+                              ) : <p className="text-xs text-destructive">Presentación fuera del catálogo disponible</p>}
+                            </div>
+                            <Button type="button" size="icon" variant="ghost" className="size-11 text-destructive" aria-label={`Retirar ${etiqueta}`}
+                              disabled={bloqueado} onClick={() => actualizar({ componentes: entrada.componentes.filter((e) => e.clave !== linea.clave) })}>
+                              <Trash2 aria-hidden="true" />
+                            </Button>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1">
+                            <div role="group" aria-label={`Cantidad de ${etiqueta}`} className="flex max-w-full items-center rounded-lg border border-border">
+                              <Button type="button" size="icon" variant="ghost" className="size-11 aria-disabled:opacity-45" aria-label={`Disminuir cantidad de ${etiqueta}`}
+                                disabled={bloqueado || !item || valor <= 1} focusableWhenDisabled={!bloqueado && Boolean(item)} onClick={() => cambiarCantidad(linea.clave, String((valor - 1) / escala))}>
+                                <Minus aria-hidden="true" />
+                              </Button>
+                              <input className="h-11 w-24 min-w-0 rounded bg-background px-1 text-center text-sm tabular-nums focus-visible:outline-2 focus-visible:outline-ring"
+                                inputMode={item?.fraccionable ? "decimal" : "numeric"} maxLength={13} value={linea.cantidad}
+                                aria-label={`Cantidad de ${etiqueta}${item ? ` en ${unidad}` : ""}`} disabled={!item}
+                                onChange={(event) => cambiarCantidad(linea.clave, event.target.value)} />
+                              <Button type="button" size="icon" variant="ghost" className="size-11 aria-disabled:opacity-45" aria-label={`Aumentar cantidad de ${etiqueta}`}
+                                disabled={bloqueado || !item || valor < 1 || valor >= maximo} focusableWhenDisabled={!bloqueado && Boolean(item)} onClick={() => cambiarCantidad(linea.clave, String((valor + 1) / escala))}>
+                                <Plus aria-hidden="true" />
+                              </Button>
+                            </div>
+                            <div className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+                              {item ? <p>{unidad}</p> : null}
+                              {cotizada ? <p>Subtotal <strong className="text-foreground tabular-nums">{dineroPromocion(cotizada.total_original_clp)}</strong></p> : null}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              ) : <p className="rounded-lg border border-dashed border-border p-3 text-sm text-muted-foreground">Agrega una presentación del catálogo para armar el pack.</p>}
+              <section className="space-y-2 border-t border-border pt-3">
+                <h2 className="font-semibold">Precio y activación</h2>
+                <div className="grid gap-2 min-[420px]:grid-cols-2">
+                  <label className="grid gap-1 text-sm font-medium">
+                    <span>Modalidad</span>
+                    <select value={entrada.modalidad} className={campoPromocion} onChange={(event) => actualizar({ modalidad: event.target.value as Modalidad, valor: "" })}>
+                      <option value="porcentaje">Descuento porcentual</option>
+                      <option value="precio_final">Precio final del pack</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-sm font-medium">
+                    <span>{entrada.modalidad === "porcentaje" ? "Descuento (%)" : "Precio final (CLP)"}</span>
+                    <input className={campoPromocion} maxLength={entrada.modalidad === "porcentaje" ? 103 : 19}
+                      inputMode={entrada.modalidad === "porcentaje" ? "decimal" : "numeric"}
+                      value={entrada.valor} onChange={(event) => actualizar({ valor: event.target.value })} />
+                  </label>
+                </div>
+                {destino ? (
+                  <p className="text-sm text-muted-foreground">{activa ? "La nueva versión reemplazará a la versión activa." : "La promoción seguirá inactiva después de publicar la nueva versión."}</p>
+                ) : (
+                  <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+                    <input type="checkbox" checked={entrada.activar} onChange={(event) => actualizar({ activar: event.target.checked })} />
+                    Activar al publicar
+                  </label>
+                )}
+              </section>
+            </fieldset>
+
+            {vista ? <AsignacionesPromocion componentes={vista.cotizacion.componentes} /> : null}
+            <div aria-live="polite" className="space-y-2 text-sm">
+              {validacion ? <p className="text-muted-foreground">{validacion}</p> : null}
+              {!validacion && !respuesta && !mensaje ? <p role="status" className="text-muted-foreground">Cotizando con el catálogo vigente…</p> : null}
+              {respuesta?.mensaje ? <p role="alert" className="text-destructive">{respuesta.mensaje}</p> : null}
+              {mensaje ? <p role={mensaje.error ? "alert" : "status"} className={mensaje.error ? "text-destructive" : "text-muted-foreground"}>{mensaje.texto}</p> : null}
+              {comprobacion ? <p role="alert">No se pudo confirmar el resultado. Reintenta la misma solicitud para comprobar si se publicó.</p> : null}
+            </div>
+            {!validacion && (respuesta?.mensaje || mensaje?.error) && !bloqueado ? (
+              <Button type="button" variant="outline" onClick={() => { setMensaje(null); setPrevisualizacion(null); setIntento((previo) => previo + 1); }}>Volver a cotizar</Button>
+            ) : null}
           </div>
-          {destino ? (
-            <p className="text-sm text-muted-foreground">{activa ? "La nueva versión reemplazará a la versión activa." : "La promoción seguirá inactiva después de publicar la nueva versión."}</p>
-          ) : (
-            <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
-              <input type="checkbox" checked={entrada.activar} onChange={(event) => actualizar({ activar: event.target.checked })} />
-              Activar al publicar
-            </label>
-          )}
-        </section>
-      </fieldset>
-
-      <aside className={panel} aria-labelledby="titulo-vista-previa">
-        <h2 id="titulo-vista-previa" className="font-semibold">Vista previa del pack</h2>
-        {vista ? <PreciosPromocion resumen={vista.cotizacion} componentes={vista.cotizacion.componentes} /> : null}
-        <div aria-live="polite" className="space-y-2 text-sm">
-          {validacion ? <p className="text-muted-foreground">{validacion}</p> : null}
-          {!validacion && !respuesta && !mensaje ? <p role="status" className="text-muted-foreground">Cotizando con el catálogo vigente…</p> : null}
-          {respuesta?.mensaje ? <p role="alert" className="text-destructive">{respuesta.mensaje}</p> : null}
-          {mensaje ? <p role={mensaje.error ? "alert" : "status"} className={mensaje.error ? "text-destructive" : "text-muted-foreground"}>{mensaje.texto}</p> : null}
-          {comprobacion ? <p role="alert">No se pudo confirmar el resultado. Reintenta la misma solicitud para comprobar si se publicó.</p> : null}
-        </div>
-        {!validacion && (respuesta?.mensaje || mensaje?.error) && !bloqueado ? (
-          <Button type="button" variant="outline" onClick={() => { setMensaje(null); setPrevisualizacion(null); setIntento((previo) => previo + 1); }}>Volver a cotizar</Button>
-        ) : null}
-        {comprobacion ? (
-          <Button type="button" className="w-full" disabled={guardando} onClick={() => void publicar(comprobacion)}>Comprobar publicación</Button>
-        ) : (
-          <Button type="button" className="w-full" disabled={!vista || bloqueado} onClick={(event) => {
-            if (!vista) return;
-            const pendiente = { datos, destino, solicitud: vista.solicitud, firma: vista.firma };
-            confirmacion.ask(() => void publicar(pendiente), event.currentTarget);
-          }}>
-            {guardando ? "Publicando…" : publicada ? "Publicada" : destino ? "Publicar nueva versión" : "Publicar promoción"}
-          </Button>
-        )}
-      </aside>
+          <div className="shrink-0 space-y-2 border-t border-border pt-3">
+            <div aria-live="polite" aria-atomic="true">
+              <PrecioPromocion resumen={vista?.cotizacion ?? null} />
+            </div>
+            {comprobacion ? (
+              <Button type="button" className="w-full" disabled={guardando} onClick={() => void publicar(comprobacion)}>Comprobar publicación</Button>
+            ) : (
+              <Button type="button" className="w-full" disabled={!vista || bloqueado} onClick={(event) => {
+                if (!vista) return;
+                const pendiente = { datos, destino, solicitud: vista.solicitud, firma: vista.firma };
+                confirmacion.ask(() => void publicar(pendiente), event.currentTarget);
+              }}>
+                {guardando ? "Publicando…" : publicada ? "Publicada" : destino ? "Publicar nueva versión" : "Publicar promoción"}
+              </Button>
+            )}
+          </div>
+        </aside>
+      </div>
 
       <ConfirmationDialog confirmation={confirmacion} title="¿Publicar promoción?" confirmLabel="Publicar"
         description={`«${datos.nombre}» se publicará por ${dineroPromocion(vista?.cotizacion.total_promocional_clp ?? null)} por pack y quedará ${activa ? "activa hasta que la desactives" : "inactiva hasta que la actives"}.`} />

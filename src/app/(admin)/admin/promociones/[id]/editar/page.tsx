@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/shared/page-header";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
-import { exigirIdentidadAdminPromociones, obtenerCatalogoPromociones, obtenerDetallePromocion } from "@/lib/admin/promociones";
+import { exigirIdentidadAdminPromociones, obtenerCatalogoPromociones, obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
 import { uuidPromocion } from "@/lib/admin/promociones-modelo";
 
 import { FormularioPromocion } from "../../formulario-promocion";
@@ -16,7 +16,11 @@ export default async function EditarPromocionPage({ params }: { params: Promise<
   if (!uuidPromocion.test(id)) notFound();
   const detalle = await obtenerDetallePromocion(id);
   if (!detalle) notFound();
-  const [catalogo, { identidad }] = await Promise.all([obtenerCatalogoPromociones(), exigirIdentidadAdminPromociones()]);
+  const [catalogo, { identidad }, fotos] = await Promise.all([
+    obtenerCatalogoPromociones(),
+    exigirIdentidadAdminPromociones(),
+    obtenerFotosComponentesPromocion(detalle.componentes.map((linea) => linea.producto_id)),
+  ]);
   const activa = detalle.activaId !== null;
   const version = detalle.version;
 
@@ -33,7 +37,11 @@ export default async function EditarPromocionPage({ params }: { params: Promise<
           modalidad: version?.modalidad ?? "porcentaje",
           valor: version?.valor ?? "",
           activar: activa,
-          etiquetas: detalle.componentes.map((linea) => `${linea.nombre_producto_snapshot} · ${linea.nombre_presentacion_snapshot}`),
+          referencias: detalle.componentes.map((linea) => ({
+            nombre: linea.nombre_producto_snapshot,
+            presentacion: linea.nombre_presentacion_snapshot,
+            ruta: fotos.get(linea.producto_id),
+          })),
           componentes: detalle.componentes.map((linea) => ({
             presentacion_id: linea.presentacion_producto_id,
             cantidad: linea.cantidad.replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1"),

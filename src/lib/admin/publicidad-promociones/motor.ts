@@ -24,7 +24,6 @@ type ProductoCompuesto = {
 const numeroCantidad = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 3 });
 const altoMinimoEtiqueta = 52;
 const separacionFoto = 8;
-const margenFoto = 8;
 const espacioEntreEtiquetas = 5;
 
 function limpiar(valor: string) {
@@ -401,21 +400,12 @@ export async function componerPublicidad(
     const lote = await Promise.allSettled(cargas.slice(i, i + 6).map(async (producto) => {
       const ancho = producto.visible ? producto.foto.w : 16;
       const alto = producto.visible ? producto.foto.h : 16;
-      const margen = producto.visible ? margenFoto : 0;
-      const { imagen, motivo, opaca } = await cargarFotoPublicidad(fotos.get(producto.id), ancho - 2 * margen, alto - 2 * margen, signal);
+      const { imagen, motivo } = await cargarFotoPublicidad(fotos.get(producto.id), ancho, alto, signal, producto.visible);
       const pendiente = imagen ? null : `${producto.nombre} (${motivo})`;
       if (!producto.visible) return { pendiente, capas: [] };
 
       if (imagen) {
-        const { width, height } = imagen.info;
-        const marco = {
-          x: producto.foto.x + Math.floor((ancho - width) / 2) - margen,
-          y: producto.foto.y + Math.floor((alto - height) / 2) - margen,
-          w: width + 2 * margen,
-          h: height + 2 * margen,
-        };
-        const base = opaca ? [superficie(marco, colores.foto, 10, colores.bordeFoto)] : [];
-        return { pendiente: null, capas: [...base, centrar(imagen, producto.foto), ...producto.textos] };
+        return { pendiente: null, capas: [centrar(imagen, producto.foto), ...producto.textos] };
       }
       const w = Math.floor(ancho * .7);
       const h = Math.floor(alto * .78);

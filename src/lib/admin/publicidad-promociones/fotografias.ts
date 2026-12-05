@@ -8,56 +8,26 @@ import { proyectoSupabasePromociones } from "@/lib/admin/promociones";
 import { BUCKET_IMAGEN_PRODUCTO, LIMITE_IMAGEN_PRODUCTO } from "@/lib/product-image";
 
 const raizPublica = path.join(process.cwd(), "public");
+const prefijoProductos = "/products/";
 const prefijoStorage = `/storage/v1/object/public/${BUCKET_IMAGEN_PRODUCTO}/`;
-const segmentoLocal = /^[\p{L}\p{M}\p{N}_ .-]+$/u;
+const limiteFotoLocal = 4_000_000;
 
-async function leerLocal(ruta: string, limite: number, signal: AbortSignal) {
-  const archivo = await open(ruta, "r");
-  try {
-    const datos = await archivo.stat();
-    if (!datos.isFile() || datos.size > limite || datos.size === 0) return null;
-    signal.throwIfAborted();
-    const contenido = Buffer.alloc(datos.size);
-    const { bytesRead } = await archivo.read(contenido, 0, contenido.length, 0);
-    return bytesRead === contenido.length ? contenido : null;
-  } finally {
-    await archivo.close();
-  }
+function segmentos(ruta: string) {
+  const partes = ruta.split("/").map(decodeURIComponent);
+  if (partes.some((parte) => !parte || parte === "." || parte === ".." || /[/\\\p{Cc}]/u.test(parte))) return null;
+  return partes;
 }
 
-async function leerProductoLocal(ruta: string, signal: AbortSignal) {
-  const partes = ruta.slice("/products/".length).split("/").map(decodeURIComponent);
-  if (partes.length > 5 || partes.some((parte) => !segmentoLocal.test(parte) || parte === "." || parte === "..")) return null;
-  if (!/\.(?:webp|png|jpe?g)$/i.test(partes.at(-1) ?? "")) return null;
-
-  const raiz = path.join(await realpath(raizPublica), "products");
-  const archivo = await realpath(path.join(raiz, ...partes));
-  if (!archivo.startsWith(raiz + path.sep)) return null;
-  return leerLocal(archivo, 4_000_000, signal);
-}
-
-async function leerProductoStorage(ruta: string, signal: AbortSignal) {
-  const url = new URL(ruta);
-  if (url.origin !== proyectoSupabasePromociones || url.username || url.password || url.search || url.hash ||
-      !url.pathname.startsWith(prefijoStorage)) return null;
-  const clave = url.pathname.slice(prefijoStorage.length);
-  if (!/^(?:[a-z0-9_-]+\/){0,3}[a-z0-9_-]+\.webp$/i.test(clave)) return null;
-
-  const respuesta = await fetch(url, {
-    redirect: "error", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(2500)]),
-  });
-  if (!respuesta.body) return null;
-  const lector = respuesta.body.getReader();
+export async function leerImagenAcotada(contenido: ReadableStream<Uint8Array>, limite: number) {
+  const lector = contenido.getReader();
   try {
-    if (!respuesta.ok || respuesta.headers.get("content-type")?.split(";")[0].trim() !== "image/webp" ||
-        Number(respuesta.headers.get("content-length")) > LIMITE_IMAGEN_PRODUCTO) return null;
     const partes: Uint8Array[] = [];
     let total = 0;
     while (true) {
       const { done, value } = await lector.read();
-      if (done) return Buffer.concat(partes, total);
+      if (done) return total ? Buffer.concat(partes, total) : null;
       total += value.byteLength;
-      if (total > LIMITE_IMAGEN_PRODUCTO) return null;
+      if (total > limite) return null;
       partes.push(value);
     }
   } finally {
@@ -65,32 +35,69 @@ async function leerProductoStorage(ruta: string, signal: AbortSignal) {
   }
 }
 
-async function ajustarFoto(entrada: Buffer, ancho: number, alto: number, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const imagen = sharp(entrada, { limitInputPixels: 16_000_000, pages: 1, failOn: "warning" });
-  const metadatos = await imagen.metadata();
-  if (!["webp", "jpeg", "png"].includes(metadatos.format ?? "")) return null;
+export function esImagenRaster(entrada: Buffer) {
+  return entrada.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+    entrada.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ||
+    (entrada.toString("ascii", 0, 4) === "RIFF" && entrada.toString("ascii", 8, 12) === "WEBP");
+}
 
-  return imagen.autoOrient().resize(ancho, alto, { fit: "inside", withoutEnlargement: true })
-    .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
+async function leerProductoLocal(ruta: string, signal: AbortSignal) {
+  const local = new URL(ruta, proyectoSupabasePromociones);
+  if (local.origin !== proyectoSupabasePromociones || !local.pathname.startsWith(prefijoProductos)) return null;
+  const partes = segmentos(local.pathname.slice(prefijoProductos.length));
+  if (!partes || !/\.(?:webp|png|jpe?g)$/i.test(partes.at(-1) ?? "")) return null;
+
+  const raiz = path.join(await realpath(raizPublica), "products");
+  const archivo = await realpath(path.join(raiz, ...partes));
+  if (!archivo.startsWith(raiz + path.sep)) return null;
+  const lector = await open(archivo, "r");
+  try {
+    const datos = await lector.stat();
+    if (!datos.isFile() || datos.size > limiteFotoLocal || datos.size === 0) return null;
+    signal.throwIfAborted();
+    const contenido = Buffer.alloc(datos.size);
+    const { bytesRead } = await lector.read(contenido, 0, contenido.length, 0);
+    return bytesRead === contenido.length ? contenido : null;
+  } finally {
+    await lector.close();
+  }
+}
+
+async function leerProductoStorage(ruta: string, signal: AbortSignal) {
+  const url = new URL(ruta);
+  if (url.origin !== proyectoSupabasePromociones || url.username || url.password || url.search || url.hash ||
+      !url.pathname.startsWith(prefijoStorage)) return null;
+  const clave = segmentos(url.pathname.slice(prefijoStorage.length));
+  if (!clave) return null;
+  const destino = new URL(prefijoStorage + clave.map(encodeURIComponent).join("/"), proyectoSupabasePromociones);
+  const respuesta = await fetch(destino, {
+    redirect: "error", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(2_500)]),
+  });
+  if (!respuesta.body) return null;
+  if (!respuesta.ok || Number(respuesta.headers.get("content-length")) > LIMITE_IMAGEN_PRODUCTO) {
+    await respuesta.body.cancel().catch(() => {});
+    return null;
+  }
+  return leerImagenAcotada(respuesta.body, LIMITE_IMAGEN_PRODUCTO);
 }
 
 export async function cargarFotoPublicidad(ruta: string | null | undefined, ancho: number, alto: number, signal: AbortSignal) {
-  if (!ruta || ruta.length > 512) return null;
+  if (!ruta || ruta.length > 1024) return null;
   try {
-    const entrada = ruta.startsWith("/products/")
+    const entrada = ruta.startsWith(prefijoProductos)
       ? await leerProductoLocal(ruta, signal)
       : await leerProductoStorage(ruta, signal);
-    return entrada ? await ajustarFoto(entrada, ancho, alto, signal) : null;
+    if (!entrada || !esImagenRaster(entrada)) return null;
+    signal.throwIfAborted();
+
+    const imagen = sharp(entrada, { limitInputPixels: 16_000_000, pages: 1, failOn: "warning" });
+    const { format } = await imagen.metadata();
+    if (!["webp", "jpeg", "png"].includes(format ?? "")) return null;
+    // Mantiene la transparencia original y los blancos del producto.
+    return await imagen.autoOrient().resize(ancho, alto, { fit: "inside", withoutEnlargement: true })
+      .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
   } catch {
     signal.throwIfAborted();
     return null;
   }
-}
-
-export async function cargarLogoPublicidad(tamano: number, signal: AbortSignal) {
-  const entrada = await leerLocal(path.join(raizPublica, "images/logos/logo.webp"), 500_000, signal);
-  const logo = entrada && await ajustarFoto(entrada, tamano, tamano, signal);
-  if (!logo) throw new Error("El logo corporativo no está disponible.");
-  return logo.data;
 }

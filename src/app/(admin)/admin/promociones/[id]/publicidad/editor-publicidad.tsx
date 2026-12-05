@@ -1,178 +1,208 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Download } from "lucide-react";
 
 import { actionLinkVariants } from "@/components/ui/action-link";
 import { Button } from "@/components/ui/button";
-import { campoPromocion } from "@/lib/admin/promociones-modelo";
-import {
-  avisosPublicidad, formatosPublicidad, limiteTextoPublicidad, limiteTituloPublicidad, opcionesIniciales,
-  plantillasPublicidad, type OpcionesPublicidad,
-} from "@/lib/admin/publicidad-promociones/opciones";
+import { avisosPublicidad, dimensionesPublicidad, plantillasPublicidad, type IdPlantilla } from "@/lib/admin/publicidad-promociones/opciones";
 
 type EstadoPromocion = keyof typeof avisosPublicidad | "vigente";
-type Resultado = { clave: string; url: string } | { clave: string; error: string };
+type Resultado = { clave: string } & ({ url: string } | { error: string });
 
-const elementos = [
-  ["original", "Precio original tachado"],
-  ["descuento", "Porcentaje de descuento"],
-  ["ahorro", "Ahorro en pesos"],
-  ["descripcion", "Descripción publicada"],
-  ["contacto", "Invitación de contacto en el sitio"],
-] as const;
-
+const api = "/api/admin/promociones/publicidad";
 const panel = "min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5";
 
-export function EditorPublicidad({ id, version, numero, nombre, estadoInicial, total, tieneDescripcion }: {
+async function leerImagen(respuesta: Response, formato: string) {
+  if (respuesta.redirected) throw new Error("Vuelve a iniciar sesión con permisos de administración.");
+  const tipo = respuesta.headers.get("content-type");
+  if (!respuesta.ok || tipo !== formato) {
+    const datos = tipo?.includes("application/json") ? await respuesta.json() : null;
+    throw new Error(datos?.mensaje ?? "No se pudo cargar la imagen.");
+  }
+  return respuesta.blob();
+}
+
+function TarjetaPlantilla({ id, nombre, elegida, intento, seleccionar, avisar }: {
+  id: IdPlantilla;
+  nombre: string;
+  elegida: boolean;
+  intento: number;
+  seleccionar: () => void;
+  avisar: (id: IdPlantilla, intento: number, disponible: boolean) => void;
+}) {
+  const [resultado, setResultado] = useState<Resultado | null>(null);
+  const clave = `${id}:${intento}`;
+  const actual = resultado?.clave === clave ? resultado : null;
+
+  useEffect(() => {
+    const control = new AbortController();
+    let url: string | undefined;
+    async function cargar() {
+      try {
+        const respuesta = await fetch(`${api}?plantilla=${encodeURIComponent(id)}`, {
+          signal: control.signal, cache: "no-store",
+        });
+        const imagen = await leerImagen(respuesta, "image/webp");
+        if (control.signal.aborted) return;
+        url = URL.createObjectURL(imagen);
+        setResultado({ clave, url });
+        avisar(id, intento, true);
+      } catch (fallo) {
+        if (control.signal.aborted) return;
+        setResultado({ clave, error: fallo instanceof Error ? fallo.message : "La plantilla no está disponible." });
+        avisar(id, intento, false);
+      }
+    }
+    void cargar();
+    return () => {
+      control.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [avisar, clave, id, intento]);
+
+  return (
+    <label className="block cursor-pointer space-y-2">
+      <input type="radio" name="plantilla-publicidad" className="peer sr-only" checked={elegida} onChange={seleccionar} />
+      <span className="block overflow-hidden rounded-lg border border-border bg-muted peer-checked:ring-2 peer-checked:ring-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4">
+        {actual && "url" in actual ? (
+          // Miniatura privada descargada con la sesión administrativa.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={actual.url} alt="" width={216} height={288} className="aspect-[3/4] w-full object-contain" />
+        ) : (
+          <span role="status" className="grid aspect-[3/4] place-items-center px-2 text-center text-sm text-muted-foreground">
+            {actual ? "Miniatura no disponible" : "Cargando plantilla…"}
+          </span>
+        )}
+        <span className="block bg-card px-3 py-2 text-sm font-semibold">{nombre}</span>
+      </span>
+      {actual && "error" in actual && <span role="alert" className="block text-sm text-destructive">{actual.error}</span>}
+    </label>
+  );
+}
+
+export function EditorPublicidad({ id, version, numero, nombre, estadoInicial }: {
   id: string;
   version: string;
   numero: number;
   nombre: string;
   estadoInicial: EstadoPromocion;
-  total: number;
-  tieneDescripcion: boolean;
 }) {
-  const [opciones, setOpciones] = useState(opcionesIniciales);
+  const [plantilla, setPlantilla] = useState<IdPlantilla>(plantillasPublicidad[0].id);
+  const [pagina, setPagina] = useState(1);
+  const [paginacion, setPaginacion] = useState<{ plantilla: IdPlantilla; total: number } | null>(null);
   const [estado, setEstado] = useState(estadoInicial);
   const [resultado, setResultado] = useState<Resultado | null>(null);
-  const [intento, setIntento] = useState(0);
-  const formato = formatosPublicidad[opciones.formato];
-  const restantes = Math.max(0, total - formato[opciones.composicion]);
-  const cuerpo = JSON.stringify({ id, version, ...opciones });
-  const clave = `${intento}:${cuerpo}`;
-  const actual = resultado?.clave === clave ? resultado : null;
-  const error = actual && "error" in actual ? actual.error : null;
-  const url = actual && "url" in actual ? actual.url : null;
+  const [intentoPlantilla, setIntentoPlantilla] = useState(0);
+  const [intentoPieza, setIntentoPieza] = useState(0);
+  const [disponibilidad, setDisponibilidad] = useState<Partial<Record<IdPlantilla, { intento: number; disponible: boolean }>>>({});
+  const registrarDisponibilidad = useCallback((id: IdPlantilla, intento: number, disponible: boolean) => {
+    setDisponibilidad((anterior) => ({ ...anterior, [id]: { intento, disponible } }));
+  }, []);
 
-  function cambiar<K extends keyof OpcionesPublicidad>(campo: K, valor: OpcionesPublicidad[K]) {
-    setOpciones((previas) => ({ ...previas, [campo]: valor }));
-    setIntento((anterior) => anterior + 1);
+  const carga = disponibilidad[plantilla];
+  const disponible = carga?.intento === intentoPlantilla ? carga.disponible : null;
+  const paginas = paginacion?.plantilla === plantilla ? paginacion.total : 1;
+  const cuerpo = JSON.stringify({ id, version, plantilla, pagina });
+  const clave = `${intentoPlantilla}:${intentoPieza}:${cuerpo}`;
+  const actual = resultado?.clave === clave && disponible ? resultado : null;
+  const url = actual && "url" in actual ? actual.url : null;
+  const error = actual && "error" in actual ? actual.error : null;
+
+  function irAPagina(destino: number) {
+    setPagina(destino);
+    setIntentoPieza((i) => i + 1);
   }
 
   useEffect(() => {
+    if (!disponible) return;
     const control = new AbortController();
     let recurso: string | undefined;
-    const temporizador = window.setTimeout(async () => {
+    async function generar() {
       try {
-        const respuesta = await fetch("/api/admin/promociones/publicidad", {
+        const respuesta = await fetch(api, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: cuerpo,
           signal: control.signal,
           cache: "no-store",
         });
-        const tipo = respuesta.headers.get("content-type");
-        if (respuesta.redirected) throw new Error("Vuelve a iniciar sesión con permisos de administración.");
-        if (!respuesta.ok || tipo !== "image/png") {
-          const datos = tipo?.includes("application/json") ? await respuesta.json() : null;
-          throw new Error(datos?.mensaje ?? "No se pudo generar la vista previa.");
-        }
-        const imagen = await respuesta.blob();
+        if (control.signal.aborted) return;
+        const total = Number(respuesta.headers.get("x-paginas-publicidad"));
+        if (total > 0) setPaginacion({ plantilla, total });
+        const imagen = await leerImagen(respuesta, "image/png");
         if (control.signal.aborted) return;
         const estadoRespuesta = respuesta.headers.get("x-estado-promocion");
-        if (estadoRespuesta === "vigente" || estadoRespuesta === "inactiva" || estadoRespuesta === "historica") {
-          setEstado(estadoRespuesta);
-        }
+        if (estadoRespuesta === "vigente" || estadoRespuesta === "inactiva" || estadoRespuesta === "historica") setEstado(estadoRespuesta);
         recurso = URL.createObjectURL(imagen);
         setResultado({ clave, url: recurso });
       } catch (fallo) {
-        if (!control.signal.aborted) {
-          setResultado({ clave, error: fallo instanceof Error ? fallo.message : "No se pudo generar la vista previa." });
-        }
+        if (control.signal.aborted) return;
+        setResultado({ clave, error: fallo instanceof Error ? fallo.message : "No se pudo generar la vista previa." });
       }
-    }, 350);
+    }
+    void generar();
     return () => {
-      window.clearTimeout(temporizador);
       control.abort();
       if (recurso) URL.revokeObjectURL(recurso);
     };
-  }, [clave, cuerpo]);
+  }, [clave, cuerpo, disponible, plantilla]);
 
   return (
     <div className="space-y-4">
-      {estado !== "vigente" ? (
-        <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-medium">
-          {avisosPublicidad[estado]}
-        </p>
-      ) : null}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-        <section className={panel} aria-labelledby="opciones-publicidad">
-          <h2 id="opciones-publicidad" className="font-semibold">Opciones de la imagen</h2>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-            <label className="space-y-1 text-sm font-medium">
-              <span>Formato</span>
-              <select className={campoPromocion} value={opciones.formato} onChange={(e) => cambiar("formato", e.target.value as OpcionesPublicidad["formato"])}>
-                {Object.entries(formatosPublicidad).map(([id, f]) => <option key={id} value={id}>{f.nombre} · {f.ancho} × {f.alto}</option>)}
-              </select>
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              <span>Plantilla</span>
-              <select className={campoPromocion} value={opciones.plantilla} onChange={(e) => cambiar("plantilla", e.target.value as OpcionesPublicidad["plantilla"])}>
-                {Object.entries(plantillasPublicidad).map(([id, etiqueta]) => <option key={id} value={id}>{etiqueta}</option>)}
-              </select>
-            </label>
-          </div>
-          {total > formato.resumen ? (
-            <label className="block space-y-1 text-sm font-medium">
-              <span>Composición</span>
-              <select className={campoPromocion} value={opciones.composicion} aria-describedby="alcance-publicidad"
-                onChange={(e) => cambiar("composicion", e.target.value as OpcionesPublicidad["composicion"])}>
-                <option value="resumen">Resumida · {formato.resumen} componentes</option>
-                <option value="detalle">Detallada · {Math.min(total, formato.detalle)} componentes</option>
-              </select>
-              <span id="alcance-publicidad" className="block text-sm font-normal text-muted-foreground">
-                {restantes ? `La imagen indicará cuántos componentes adicionales incluye la promoción (${restantes}).` : "La imagen mostrará todos los componentes."}
-              </span>
-            </label>
-          ) : null}
-          <label className="block space-y-1 text-sm font-medium">
-            <span>Título publicitario</span>
-            <input className={campoPromocion} value={opciones.titulo} maxLength={limiteTituloPublicidad}
-              placeholder="Usar el nombre de la promoción" onChange={(e) => cambiar("titulo", e.target.value)} />
-          </label>
-          <label className="block space-y-1 text-sm font-medium">
-            <span>Texto comercial breve</span>
-            <textarea className={campoPromocion} value={opciones.texto} maxLength={limiteTextoPublicidad}
-              rows={2} onChange={(e) => cambiar("texto", e.target.value)} />
-          </label>
-          <fieldset className="border-t border-border pt-3">
-            <legend className="px-1 text-sm font-semibold">Elementos opcionales</legend>
-            {elementos.map(([campo, etiqueta]) => (
-              <label key={campo} className="flex min-h-11 items-center gap-2.5 text-sm has-disabled:text-muted-foreground">
-                <input type="checkbox" checked={opciones[campo]} disabled={campo === "descripcion" && !tieneDescripcion}
-                  onChange={(e) => cambiar(campo, e.target.checked)} className="size-4 shrink-0 accent-primary" />
-                {etiqueta}
-              </label>
+      {estado !== "vigente" && <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">{avisosPublicidad[estado]}</p>}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <fieldset className={panel}>
+          <legend className="px-1 text-sm font-semibold">Plantilla gráfica</legend>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-4">
+            {plantillasPublicidad.map((opcion) => (
+              <TarjetaPlantilla key={opcion.id} {...opcion} intento={intentoPlantilla}
+                elegida={plantilla === opcion.id} avisar={registrarDisponibilidad}
+                seleccionar={() => { setPlantilla(opcion.id); irAPagina(1); }} />
             ))}
-          </fieldset>
-          <p className="text-sm text-muted-foreground">Los precios y cantidades provienen de la versión publicada {numero}.</p>
-        </section>
+          </div>
+          {disponible === false && <Button type="button" variant="outline" onClick={() => setIntentoPlantilla((i) => i + 1)}>Volver a cargar plantilla</Button>}
+        </fieldset>
 
         <section className={panel} aria-labelledby="vista-publicidad">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 id="vista-publicidad" className="font-semibold">Vista previa</h2>
-              <p className="text-sm text-muted-foreground">PNG · {formato.ancho} × {formato.alto} px</p>
+              <p className="text-sm text-muted-foreground">PNG · {dimensionesPublicidad.ancho} × {dimensionesPublicidad.alto} px</p>
             </div>
             {url ? (
               <a className={actionLinkVariants({ className: "gap-2" })} href={url}
-                download={`hidro-leufu-${id}-v${numero}-${opciones.formato}.png`}>
+                download={`hidro-leufu-${id}-v${numero}-${plantilla}-p${pagina}.png`}>
                 <Download aria-hidden="true" className="size-4" /> Descargar PNG
               </a>
             ) : <Button disabled><Download aria-hidden="true" /> Descargar PNG</Button>}
           </div>
-          <div className="grid min-h-56 min-w-0 place-items-center rounded-lg border border-border bg-muted p-2 sm:p-4">
+          {paginas > 1 && (
+            <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
+              <p role="status">La promoción requiere {paginas} imágenes para mostrar todos los componentes con un tamaño legible. Descarga cada página para publicar el pack completo.</p>
+              <nav aria-label="Páginas de la publicidad" className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" disabled={pagina <= 1} onClick={() => irAPagina(pagina - 1)}>Anterior</Button>
+                <span>Página {pagina} de {paginas}</span>
+                <Button type="button" variant="outline" disabled={pagina >= paginas} onClick={() => irAPagina(pagina + 1)}>Siguiente</Button>
+              </nav>
+            </div>
+          )}
+          <div className="grid min-h-56 min-w-0 place-items-center rounded-lg bg-muted p-3">
             {url ? (
-              // La URL blob corresponde al PNG completo generado por el servidor.
+              // Vista previa y descarga usan el mismo objeto PNG.
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={url} alt={`Imagen publicitaria de ${nombre}, versión ${numero}`} className="max-h-[70dvh] w-full object-contain" />
+              <img src={url} alt={`${nombre}, versión ${numero}, página ${pagina} de ${paginas}`} className="max-h-[75dvh] w-full object-contain" />
             ) : error ? (
-              <div className="space-y-3 p-2 text-center">
+              <div className="space-y-3 text-center">
                 <p role="alert" className="text-sm text-destructive">{error}</p>
-                <Button type="button" variant="outline" onClick={() => setIntento((anterior) => anterior + 1)}>Reintentar</Button>
+                <Button type="button" variant="outline" onClick={() => setIntentoPieza((i) => i + 1)}>Reintentar vista previa</Button>
               </div>
-            ) : <p role="status" className="text-sm text-muted-foreground">Generando vista previa…</p>}
+            ) : (
+              <p role="status" className="text-sm text-muted-foreground">
+                {disponible === false ? "La vista previa estará disponible cuando se cargue la plantilla." :
+                  disponible ? "Generando vista previa…" : "Cargando plantilla…"}
+              </p>
+            )}
           </div>
         </section>
       </div>

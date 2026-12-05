@@ -1,6 +1,7 @@
 import { exigirSesionAdminPromociones, obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
-import { cantidadVisiblePublicidad, componerPublicidad } from "@/lib/admin/publicidad-promociones/motor";
-import { solicitudPublicidad } from "@/lib/admin/publicidad-promociones/opciones";
+import { componerPublicidad, planificarPublicidad } from "@/lib/admin/publicidad-promociones/motor";
+import { idPlantillaPublicidad, solicitudPublicidad } from "@/lib/admin/publicidad-promociones/opciones";
+import { cargarPlantillaPublicidad, ErrorPublicidad } from "@/lib/admin/publicidad-promociones/plantillas";
 
 export const runtime = "nodejs";
 export const maxDuration = 25;
@@ -9,8 +10,10 @@ const limiteSolicitud = 4096;
 const sinCache = { "Cache-Control": "private, no-store" };
 let generacionesActivas = 0;
 
-function errorPublicidad(mensaje: string, status: number) {
-  return Response.json({ mensaje }, { status, headers: sinCache });
+function errorPublicidad(mensaje: string, status: number, paginas?: number) {
+  const headers = new Headers(sinCache);
+  if (paginas) headers.set("X-Paginas-Publicidad", String(paginas));
+  return Response.json({ mensaje }, { status, headers });
 }
 
 async function leerSolicitud(request: Request, signal: AbortSignal): Promise<unknown> {
@@ -39,6 +42,30 @@ async function leerSolicitud(request: Request, signal: AbortSignal): Promise<unk
   }
 }
 
+export async function GET(request: Request) {
+  const plantilla = idPlantillaPublicidad.safeParse(new URL(request.url).searchParams.get("plantilla"));
+  if (!plantilla.success) return errorPublicidad("Selecciona una plantilla disponible.", 400);
+
+  const supabase = await exigirSesionAdminPromociones();
+  if (generacionesActivas >= 2) return errorPublicidad("Hay otras imágenes en proceso. Intenta nuevamente.", 429);
+  generacionesActivas += 1;
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(9_000)]);
+  try {
+    const fondo = await cargarPlantillaPublicidad(supabase, plantilla.data, signal);
+    const miniatura = await fondo.resize(216, 288, { fit: "inside" }).timeout({ seconds: 3 }).webp({ quality: 85 }).toBuffer();
+    signal.throwIfAborted();
+    return new Response(new Uint8Array(miniatura), {
+      headers: { ...sinCache, "Content-Type": "image/webp", "X-Content-Type-Options": "nosniff" },
+    });
+  } catch (error) {
+    if (signal.aborted) return errorPublicidad("La carga de la plantilla excedió el tiempo disponible.", 504);
+    if (error instanceof ErrorPublicidad) return errorPublicidad(error.message, error.status);
+    return errorPublicidad("No se pudo cargar la miniatura de la plantilla.", 500);
+  } finally {
+    generacionesActivas -= 1;
+  }
+}
+
 export async function POST(request: Request) {
   const tipo = request.headers.get("content-type")?.split(";")[0].trim();
   const origen = request.headers.get("sec-fetch-site");
@@ -50,12 +77,13 @@ export async function POST(request: Request) {
   const supabase = await exigirSesionAdminPromociones();
   const entrada = solicitudPublicidad.safeParse(await leerSolicitud(request, signal));
   if (signal.aborted) return errorPublicidad("La solicitud excedió el tiempo disponible.", 504);
-  if (!entrada.success) return errorPublicidad("Revisa el formato, la plantilla y los textos.", 400);
+  if (!entrada.success) return errorPublicidad("Selecciona una plantilla y una página válidas.", 400);
   if (generacionesActivas >= 2) return errorPublicidad("Hay otras imágenes en proceso. Intenta nuevamente.", 429);
 
   generacionesActivas += 1;
+  let paginas: number | undefined;
   try {
-    const { id, version: versionSolicitada, ...opciones } = entrada.data;
+    const { id, version: versionSolicitada, plantilla, pagina } = entrada.data;
     const versionId = versionSolicitada.toLowerCase();
     const lectura = { supabase, signal };
     const detalle = await obtenerDetallePromocion(id, versionId, lectura);
@@ -64,10 +92,11 @@ export async function POST(request: Request) {
       return errorPublicidad("No se encontró una versión publicada con precios y componentes.", 404);
     }
 
-    const visibles = cantidadVisiblePublicidad(detalle.componentes.length, opciones);
-    const fotos = await obtenerFotosComponentesPromocion(detalle.componentes.slice(0, visibles).map((linea) => linea.producto_id), lectura);
-    signal.throwIfAborted();
-    const png = await componerPublicidad({ ...version, resumen: version.resumen }, detalle.componentes, fotos, opciones, signal);
+    const plan = planificarPublicidad(detalle.componentes, plantilla, pagina);
+    paginas = plan.paginas;
+    const fondo = await cargarPlantillaPublicidad(supabase, plantilla, signal);
+    const fotos = await obtenerFotosComponentesPromocion(plan.componentes.map((linea) => linea.producto_id), lectura);
+    const png = await componerPublicidad(fondo, version.resumen, plan, fotos, plantilla, signal);
     signal.throwIfAborted();
 
     const estado = detalle.activaId === versionId ? "vigente" : detalle.activaId ? "historica" : "inactiva";
@@ -75,15 +104,17 @@ export async function POST(request: Request) {
       headers: {
         ...sinCache,
         "Content-Type": "image/png",
-        "Content-Disposition": `inline; filename="hidro-leufu-${id}-v${version.numero}-${opciones.formato}.png"`,
+        "Content-Disposition": `inline; filename="hidro-leufu-${id}-v${version.numero}-${plantilla}-p${pagina}.png"`,
         "X-Content-Type-Options": "nosniff",
         "X-Estado-Promocion": estado,
+        "X-Paginas-Publicidad": String(plan.paginas),
       },
     });
   } catch (error) {
-    if (signal.aborted) return errorPublicidad("La generación excedió el tiempo disponible. Intenta nuevamente.", 504);
+    if (signal.aborted) return errorPublicidad("La generación excedió el tiempo disponible. Intenta nuevamente.", 504, paginas);
+    if (error instanceof ErrorPublicidad) return errorPublicidad(error.message, error.status, paginas);
     console.error("Error de composición publicitaria", error instanceof Error ? error.name : "Error");
-    return errorPublicidad("No se pudo generar la imagen. Intenta nuevamente.", 500);
+    return errorPublicidad("No se pudo generar la imagen. Intenta nuevamente.", 500, paginas);
   } finally {
     generacionesActivas -= 1;
   }

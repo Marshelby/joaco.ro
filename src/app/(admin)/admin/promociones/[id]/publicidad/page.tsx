@@ -39,8 +39,6 @@ export default async function PublicidadPromocionPage({ params, searchParams }: 
         numero={version.numero}
         nombre={version.nombre}
         estadoInicial={estado}
-        total={detalle.componentes.length}
-        tieneDescripcion={Boolean(version.descripcion?.trim())}
       />
     </div>
   );

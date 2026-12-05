@@ -23,6 +23,7 @@ export const CUSTOMER_NAVIGATION = [
 export const ADMIN_NAVIGATION = [
   { label: "Inteligencia comercial", href: ROUTES.admin, icon: "analytics" },
   { label: "Gestores", href: ROUTES.adminPublicManager, icon: "catalog" },
+  { label: "Promociones", href: ROUTES.adminPromotions, icon: "catalog" },
   { label: "Clientes / Proveedores", href: ROUTES.adminCustomers, icon: "customers" },
   { label: "Pedidos", href: ROUTES.adminOrders, icon: "orders" },
   { label: "Rutas", href: ROUTES.adminRoutes, icon: "routes" },

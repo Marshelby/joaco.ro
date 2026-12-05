@@ -22,6 +22,10 @@ export const ROUTES = {
   adminPublicManagerTab: (pestana: "productos" | "categorias" | "secciones-inicio") =>
     `/admin/gestor-publico?pestana=${pestana}`,
   adminProducts: "/admin/productos",
+  adminPromotions: "/admin/promociones",
+  adminPromotionNew: "/admin/promociones/nueva",
+  adminPromotionDetail: (id: string) => `/admin/promociones/${id}`,
+  adminPromotionEdit: (id: string) => `/admin/promociones/${id}/editar`,
   adminCategories: "/admin/categorias",
   adminHomeSections: "/admin/secciones-inicio",
   adminOrders: "/admin/pedidos",

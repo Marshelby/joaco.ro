@@ -124,8 +124,6 @@ function geometria(area: Caja, filas: number[], reglas: Configuracion["reglas"])
   if (w - 12 < anchoMinimoFoto || h < altoMinimoFoto + altoMinimoEtiqueta + separacionFoto) return null;
 
   const celdas: Caja[] = [];
-  const interiores: Caja[] = [];
-  const entreFilas: Caja[] = [];
   const inicioY = area.y + Math.floor((area.h - filas.length * h - (filas.length - 1) * separacionY) / 2);
   filas.forEach((ocupadas, fila) => {
     const inicioX = area.x + Math.floor((area.w - ocupadas * w - (ocupadas - 1) * separacionX) / 2);
@@ -133,11 +131,9 @@ function geometria(area: Caja, filas: number[], reglas: Configuracion["reglas"])
     for (let i = 0; i < ocupadas; i += 1) {
       const x = inicioX + i * (w + separacionX);
       celdas.push({ x, y, w, h });
-      if (i < ocupadas - 1) interiores.push({ x: x + w, y, w: separacionX, h });
     }
-    if (fila < filas.length - 1) entreFilas.push({ x: area.x, y: y + h, w: area.w, h: separacionY });
   });
-  return { celdas, interiores, entreFilas };
+  return celdas;
 }
 
 function pesoPublicidad(cantidad: string, contenido: string) {
@@ -222,11 +218,11 @@ async function distribuirProductos(
     signal.throwIfAborted();
     if (filas.some((cantidad) => cantidad < 1 || !Number.isInteger(cantidad)) ||
         filas.reduce((total, cantidad) => total + cantidad, 0) !== productos.length) continue;
-    const candidato = geometria(area, filas, reglas);
-    if (!candidato) continue;
+    const celdas = geometria(area, filas, reglas);
+    if (!celdas) continue;
 
     const preparados: ProductoCompuesto[] = [];
-    for (const [i, caja] of candidato.celdas.entries()) {
+    for (const [i, caja] of celdas.entries()) {
       const producto = productos[i];
       const impreso = await etiquetas(producto, caja);
       if (!impreso) break;
@@ -249,11 +245,18 @@ async function distribuirProductos(
     if (preparados.length !== productos.length) continue;
     const superficies = preparados.map(({ foto }) => Math.min(foto.w, foto.h) * foto.h);
     const puntaje = Math.min(...superficies) + superficies.reduce((a, b) => a + b, 0) / superficies.length;
-    const altoSuma = Math.min(...preparados.map(({ foto }) => foto.h));
-    const sumas = [
-      ...candidato.interiores.map((caja) => ({ ...caja, h: altoSuma })),
-      ...candidato.entreFilas,
-    ];
+    const sumas = celdas.flatMap((izquierda, i) => {
+      const derecha = celdas[i + 1];
+      if (!derecha || izquierda.y !== derecha.y) return [];
+      const borde = izquierda.x + izquierda.w;
+      const altoCompartido = Math.min(preparados[i].foto.h, preparados[i + 1].foto.h);
+      const lado = Math.min(reglas.ladoSuma, derecha.x - borde, altoCompartido);
+      return [{
+        x: borde + Math.floor((derecha.x - borde - lado) / 2),
+        y: izquierda.y + Math.floor((altoCompartido - lado) / 2),
+        w: lado, h: lado,
+      }];
+    });
     if (!mejor || puntaje > mejor.puntaje) mejor = { productos: preparados, sumas, puntaje };
     if (productos.length === 3 && filas.length === 1) break;
   }
@@ -389,16 +392,14 @@ export async function componerPublicidad(
   }
 
   for (const caja of plan.sumas) {
-    const lado = Math.min(caja.w, caja.h, 32);
-    const insignia = {
-      x: caja.x + Math.floor((caja.w - lado) / 2),
-      y: caja.y + Math.floor((caja.h - lado) / 2),
-      w: lado, h: lado,
-    };
-    capas.push(
-      superficie(insignia, colores.amarillo, lado / 2),
-      await texto(insignia, "+", 26, 20, colores.verdeOscuro),
-    );
+    capas.push({
+      input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${caja.w}" height="${caja.h}" viewBox="0 0 44 44">
+        <rect x="2" y="2" width="40" height="40" rx="15" fill="${colores.amarillo}" stroke="${colores.verdeOscuro}" stroke-width="3"/>
+        <path d="M12 22h20M22 12v20" fill="none" stroke="${colores.verdeOscuro}" stroke-width="6" stroke-linecap="round"/>
+      </svg>`),
+      left: caja.x,
+      top: caja.y,
+    });
   }
   const contacto = { ...plan.contacto, x: plan.contacto.x + 22, w: plan.contacto.w - 44 };
   capas.push(

@@ -1,15 +1,16 @@
 import { ChevronDown } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { dineroPromocion, type ComponentePromocion, type ResumenPrecio } from "@/lib/admin/promociones-modelo";
 
 const porcentaje = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 2 });
 
-export function PrecioPromocion({ resumen }: { resumen: ResumenPrecio | null }) {
+export function PrecioPromocion({ resumen, editor }: { resumen: ResumenPrecio | null; editor?: ReactNode }) {
   return (
     <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-primary/20 bg-primary/5 p-3 tabular-nums wrap-anywhere">
       <div className="col-span-2">
         <dt className="text-xs font-semibold text-primary">Precio promocional por pack</dt>
-        <dd className="text-3xl leading-tight font-bold tracking-tight text-primary">{dineroPromocion(resumen?.total_promocional_clp ?? null)}</dd>
+        <dd className="text-3xl leading-tight font-bold tracking-tight text-primary">{editor ?? dineroPromocion(resumen?.total_promocional_clp ?? null)}</dd>
         {resumen ? <dd className="text-xs text-muted-foreground">Original <s>{dineroPromocion(resumen.total_original_clp)}</s></dd> : null}
       </div>
       {resumen ? (

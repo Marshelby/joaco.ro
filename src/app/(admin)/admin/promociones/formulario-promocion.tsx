@@ -11,6 +11,7 @@ import {
   campoPromocion, dineroPromocion, type DatosPromocion, type DestinoEdicion,
   type Modalidad, type PresentacionCatalogo, type VistaPrevia,
 } from "@/lib/admin/promociones-modelo";
+import { cn } from "@/lib/utils";
 
 import { cotizarPromocion, publicarPromocion } from "./actions";
 import { FotoProducto } from "./foto-producto";
@@ -34,6 +35,15 @@ const vacio: DatosPromocion = {
   nombre: "", descripcion: "", modalidad: "porcentaje", valor: "",
   activar: true, componentes: [],
 };
+const enteroCLP = /^\d{1,19}$/;
+
+function leerImporteCLP(texto: string) {
+  const importe = texto.trim();
+  if (/^\$?\s*(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(importe)) {
+    return importe.replace(/[^\d]/g, "");
+  }
+  return importe;
+}
 
 function normalizar(texto: string) {
   return texto.toLocaleLowerCase("es-CL").normalize("NFD").replace(/\p{M}/gu, "");
@@ -102,6 +112,8 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
   const [busqueda, setBusqueda] = useState("");
   const listaCatalogo = useRef<HTMLDivElement>(null);
   const [intento, setIntento] = useState(0);
+  const [editandoImporte, setEditandoImporte] = useState(false);
+  const [porcentajeAnterior, setPorcentajeAnterior] = useState("");
   const [previsualizacion, setPrevisualizacion] = useState<ResultadoVista | null>(null);
   const [mensaje, setMensaje] = useState<{ texto: string; error?: boolean } | null>(null);
   const [comprobacion, setComprobacion] = useState<Confirmacion | null>(null);
@@ -152,6 +164,8 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
     componentes: entrada.componentes.map(({ presentacion_id, cantidad }) => ({ presentacion_id, cantidad: cantidad.trim().replace(",", ".") })),
   }), [entrada]);
   const clave = JSON.stringify(datos);
+  const precioFijo = datos.modalidad === "precio_final";
+  const importeInvalido = precioFijo && (!enteroCLP.test(datos.valor) || !/[1-9]/.test(datos.valor));
   const cantidadInvalida = datos.componentes.some(({ presentacion_id, cantidad }) => {
     const formato = formatoCantidad(disponibles.get(presentacion_id)?.fraccionable);
     return !formato.test(cantidad) || Number(cantidad) <= 0;
@@ -160,7 +174,8 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
     : datos.componentes.length > 50 ? "Reduce el pack a un máximo de 50 componentes."
     : datos.componentes.some((linea) => !disponibles.has(linea.presentacion_id)) ? "Retira las presentaciones que ya no están disponibles."
     : cantidadInvalida ? "Indica cantidades positivas. Usa hasta tres decimales para kg fraccionables y enteros para las demás presentaciones."
-    : !datos.valor ? "Indica el descuento o precio final del pack."
+    : importeInvalido ? "Indica un precio final positivo en pesos enteros."
+    : !datos.valor ? "Indica el descuento del pack."
     : !datos.nombre ? "Indica el nombre de la promoción."
     : null;
 
@@ -188,11 +203,30 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
   const vista = respuesta?.vista;
   const bloqueado = guardando || publicada || comprobacion !== null;
   const activa = destino?.activa ?? entrada.activar;
+  const importe = precioFijo ? entrada.valor : vista?.cotizacion.total_promocional_clp ?? "";
+  const importeVisible = !editandoImporte && enteroCLP.test(importe) ? dineroPromocion(importe) : importe;
 
   function actualizar(cambio: Partial<Entrada>) {
     setMensaje(null);
     setPrevisualizacion(null);
     setEntrada((actual) => ({ ...actual, ...cambio }));
+  }
+
+  function cambiarModalidad(modalidad: Modalidad) {
+    if (modalidad === entrada.modalidad) return;
+    if (modalidad === "precio_final") {
+      setPorcentajeAnterior(entrada.valor);
+      actualizar({ modalidad, valor: vista?.cotizacion.total_promocional_clp ?? "" });
+    } else {
+      actualizar({ modalidad, valor: porcentajeAnterior });
+    }
+  }
+
+  function ajustarImporte(texto: string) {
+    const valor = leerImporteCLP(texto);
+    if (valor === importe) return;
+    if (!precioFijo) setPorcentajeAnterior(entrada.valor);
+    actualizar({ modalidad: "precio_final", valor });
   }
 
   function agregar(id: string) {
@@ -376,17 +410,18 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
                 <div className="grid gap-2 min-[420px]:grid-cols-2">
                   <label className="grid gap-1 text-sm font-medium">
                     <span>Modalidad</span>
-                    <select value={entrada.modalidad} className={campoPromocion} onChange={(event) => actualizar({ modalidad: event.target.value as Modalidad, valor: "" })}>
+                    <select value={entrada.modalidad} className={campoPromocion} onChange={(event) => cambiarModalidad(event.target.value as Modalidad)}>
                       <option value="porcentaje">Descuento porcentual</option>
                       <option value="precio_final">Precio final del pack</option>
                     </select>
                   </label>
-                  <label className="grid gap-1 text-sm font-medium">
-                    <span>{entrada.modalidad === "porcentaje" ? "Descuento (%)" : "Precio final (CLP)"}</span>
-                    <input className={campoPromocion} maxLength={entrada.modalidad === "porcentaje" ? 103 : 19}
-                      inputMode={entrada.modalidad === "porcentaje" ? "decimal" : "numeric"}
-                      value={entrada.valor} onChange={(event) => actualizar({ valor: event.target.value })} />
-                  </label>
+                  {!precioFijo ? (
+                    <label className="grid gap-1 text-sm font-medium">
+                      <span>Descuento (%)</span>
+                      <input className={campoPromocion} maxLength={103} inputMode="decimal"
+                        value={entrada.valor} onChange={(event) => actualizar({ valor: event.target.value })} />
+                    </label>
+                  ) : null}
                 </div>
                 {destino ? (
                   <p className="text-sm text-muted-foreground">{activa ? "La nueva versión reemplazará a la versión activa." : "La promoción seguirá inactiva después de publicar la nueva versión."}</p>
@@ -412,9 +447,27 @@ export function FormularioPromocion({ catalogo, inicial, destino, administrador 
             ) : null}
           </div>
           <div className="shrink-0 space-y-2 border-t border-border pt-3">
-            <div aria-live="polite" aria-atomic="true">
-              <PrecioPromocion resumen={vista?.cotizacion ?? null} />
-            </div>
+            <PrecioPromocion resumen={vista?.cotizacion ?? null} editor={
+              <div className="mt-1 space-y-1">
+                <input aria-label="Precio promocional por pack en pesos chilenos"
+                  aria-describedby="ayuda-precio-promocional"
+                  aria-invalid={importeInvalido || undefined}
+                  className={cn(campoPromocion, "border-primary/35 text-2xl font-bold tracking-tight sm:text-3xl")}
+                  inputMode="numeric" maxLength={32} value={importeVisible} placeholder="—"
+                  disabled={bloqueado} readOnly={!precioFijo && !vista}
+                  onFocus={() => setEditandoImporte(true)} onBlur={() => setEditandoImporte(false)}
+                  onChange={(event) => ajustarImporte(event.target.value)} />
+                <p id="ayuda-precio-promocional" className="text-xs font-normal tracking-normal text-muted-foreground">
+                  {precioFijo ? "Ajusta aquí el precio fijo en CLP." : "Ajusta el importe cotizado para fijar el precio en CLP."}
+                </p>
+                {precioFijo ? (
+                  <button type="button" disabled={bloqueado} onClick={() => cambiarModalidad("porcentaje")}
+                    className="block min-h-8 rounded text-xs font-medium tracking-normal underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">
+                    Volver al cálculo porcentual
+                  </button>
+                ) : null}
+              </div>
+            } />
             {comprobacion ? (
               <Button type="button" className="w-full" disabled={guardando} onClick={() => void publicar(comprobacion)}>Comprobar publicación</Button>
             ) : (

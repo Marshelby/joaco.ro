@@ -23,6 +23,7 @@ type Composicion = {
     separacionPrecio: number;
     anchoMinimoFoto: number;
     altoMinimoFoto: number;
+    ladoSuma: number;
     filasPorCantidad?: Partial<Record<number, number[][]>>;
   };
   colores: {
@@ -52,8 +53,8 @@ export const composiciones: Record<IdPlantilla, Composicion> = {
     precios: { x: 192, y: 1020, w: 696, h: 260 },
     contacto: { x: 184, y: 1360, w: 712, h: 58 },
     reglas: {
-      separacionX: 40, separacionY: 34, separacionPrecio: 16,
-      anchoMinimoFoto: 174, altoMinimoFoto: 90,
+      separacionX: 54, separacionY: 34, separacionPrecio: 16,
+      anchoMinimoFoto: 174, altoMinimoFoto: 90, ladoSuma: 44,
     },
     colores: {
       tinta: "#103822", acento: "#126838", verdeOscuro: "#073820",

@@ -10,21 +10,43 @@ export type Caja = { x: number; y: number; w: number; h: number };
 
 type Composicion = {
   archivo: string;
-  cabeceraProtegida: number;
+  areasProtegidas: Caja[];
+  margen: number;
+  areaUtil: Caja;
   productos: Caja;
   precios: Caja;
   contacto: Caja;
-  colores: { tinta: string; secundario: string; acento: string; contacto: string };
+  reglas: {
+    separacionX: number;
+    separacionY: number;
+    separacionPrecio: number;
+    anchoMinimoFoto: number;
+    altoMinimoFoto: number;
+    filasPorCantidad?: Partial<Record<number, number[][]>>;
+  };
+  colores: { tinta: string; secundario: string; acento: string; contacto: string; fotoPendiente: string };
 };
 
 export const composiciones: Record<IdPlantilla, Composicion> = {
   superpack: {
     archivo: "superpack.webp",
-    cabeceraProtegida: .32,
-    productos: { x: .065, y: .335, w: .87, h: .338 },
-    precios: { x: .10, y: .685, w: .80, h: .214 },
-    contacto: { x: .19, y: .926, w: .62, h: .035 },
-    colores: { tinta: "#173b29", secundario: "#315646", acento: "#146037", contacto: "#ffffff" },
+    areasProtegidas: [
+      { x: 0, y: 0, w: 1080, h: 461 },
+      { x: 0, y: 1296, w: 1080, h: 37 },
+    ],
+    margen: 56,
+    areaUtil: { x: 70, y: 482, w: 940, h: 814 },
+    productos: { x: 70, y: 482, w: 940, h: 595 },
+    precios: { x: 108, y: 986, w: 864, h: 310 },
+    contacto: { x: 205, y: 1333, w: 670, h: 50 },
+    reglas: {
+      separacionX: 34, separacionY: 28, separacionPrecio: 18,
+      anchoMinimoFoto: 174, altoMinimoFoto: 90,
+    },
+    colores: {
+      tinta: "#173b29", secundario: "#315646", acento: "#146037",
+      contacto: "#ffffff", fotoPendiente: "#e7e8e4",
+    },
   },
 };
 
@@ -34,32 +56,26 @@ export class ErrorPublicidad extends Error {
   }
 }
 
-function cajaEnPixeles(caja: Caja): Caja {
-  const { ancho, alto } = dimensionesPublicidad;
-  const x = Math.round(caja.x * ancho);
-  const y = Math.round(caja.y * alto);
-  return {
-    x, y,
-    w: Math.round((caja.x + caja.w) * ancho) - x,
-    h: Math.round((caja.y + caja.h) * alto) - y,
-  };
+function contiene(exterior: Caja, interior: Caja) {
+  return interior.w > 0 && interior.h > 0 &&
+    interior.x >= exterior.x && interior.y >= exterior.y &&
+    interior.x + interior.w <= exterior.x + exterior.w && interior.y + interior.h <= exterior.y + exterior.h;
+}
+
+function seSuperponen(a: Caja, b: Caja) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 export function zonasPublicidad(id: IdPlantilla) {
-  const { productos, precios, contacto, cabeceraProtegida } = composiciones[id];
-  const cajas = [productos, precios, contacto].map(cajaEnPixeles);
-  const limiteSuperior = Math.ceil(cabeceraProtegida * dimensionesPublicidad.alto);
+  const { productos, precios, contacto, areasProtegidas, margen, areaUtil } = composiciones[id];
   const { ancho, alto } = dimensionesPublicidad;
-  let finAnterior = limiteSuperior;
-
-  for (const caja of cajas) {
-    if (caja.w <= 0 || caja.h <= 0 || caja.x < 0 || caja.x + caja.w > ancho ||
-        caja.y < finAnterior || caja.y + caja.h > alto) {
-      throw new ErrorPublicidad("Las áreas de composición de la plantilla requieren ajuste.");
-    }
-    finAnterior = caja.y + caja.h;
+  const areaSegura = { x: margen, y: margen, w: ancho - margen * 2, h: alto - margen * 2 };
+  if (!contiene(areaSegura, areaUtil) || !contiene(areaSegura, contacto) ||
+      !contiene(areaUtil, productos) || !contiene(areaUtil, precios) || seSuperponen(areaUtil, contacto) ||
+      [areaUtil, contacto].some((caja) => areasProtegidas.some((protegida) => seSuperponen(caja, protegida)))) {
+    throw new ErrorPublicidad("Las áreas de composición de la plantilla requieren ajuste.");
   }
-  return { productos: cajas[0], precios: cajas[1], contacto: cajas[2] };
+  return { productos, precios, contacto };
 }
 
 export async function cargarPlantillaPublicidad(

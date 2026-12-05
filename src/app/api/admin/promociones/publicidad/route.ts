@@ -4,11 +4,12 @@ import { idPlantillaPublicidad, solicitudPublicidad } from "@/lib/admin/publicid
 import { cargarPlantillaPublicidad, ErrorPublicidad } from "@/lib/admin/publicidad-promociones/plantillas";
 
 export const runtime = "nodejs";
-export const maxDuration = 25;
+export const maxDuration = 35;
 
 const limiteSolicitud = 4096;
 const sinCache = { "Cache-Control": "private, no-store" };
 let generacionesActivas = 0;
+let miniaturasActivas = 0;
 
 function errorPublicidad(mensaje: string, status: number, paginas?: number) {
   const headers = new Headers(sinCache);
@@ -47,8 +48,8 @@ export async function GET(request: Request) {
   if (!plantilla.success) return errorPublicidad("Selecciona una plantilla disponible.", 400);
 
   const supabase = await exigirSesionAdminPromociones();
-  if (generacionesActivas >= 2) return errorPublicidad("Hay otras imágenes en proceso. Intenta nuevamente.", 429);
-  generacionesActivas += 1;
+  if (miniaturasActivas >= 4) return errorPublicidad("Hay otras miniaturas en proceso. Intenta nuevamente.", 429);
+  miniaturasActivas += 1;
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(9_000)]);
   try {
     const fondo = await cargarPlantillaPublicidad(supabase, plantilla.data, signal);
@@ -62,7 +63,7 @@ export async function GET(request: Request) {
     if (error instanceof ErrorPublicidad) return errorPublicidad(error.message, error.status);
     return errorPublicidad("No se pudo cargar la miniatura de la plantilla.", 500);
   } finally {
-    generacionesActivas -= 1;
+    miniaturasActivas -= 1;
   }
 }
 
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
     return errorPublicidad("Solicitud de generación inválida.", 415);
   }
 
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(18_000)]);
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(28_000)]);
   const supabase = await exigirSesionAdminPromociones();
   const entrada = solicitudPublicidad.safeParse(await leerSolicitud(request, signal));
   if (signal.aborted) return errorPublicidad("La solicitud excedió el tiempo disponible.", 504);
@@ -92,22 +93,34 @@ export async function POST(request: Request) {
       return errorPublicidad("No se encontró una versión publicada con precios y componentes.", 404);
     }
 
-    const plan = planificarPublicidad(detalle.componentes, plantilla, pagina);
+    const plan = await planificarPublicidad(detalle.componentes, version.resumen, plantilla, pagina, signal);
     paginas = plan.paginas;
     const fondo = await cargarPlantillaPublicidad(supabase, plantilla, signal);
-    const fotos = await obtenerFotosComponentesPromocion(plan.componentes.map((linea) => linea.producto_id), lectura);
-    const png = await componerPublicidad(fondo, version.resumen, plan, fotos, plantilla, signal);
+    const fotos = await obtenerFotosComponentesPromocion(detalle.componentes.map((linea) => linea.producto_id), {
+      ...lectura, exigirLectura: true,
+    });
+    const { png, faltantes } = await componerPublicidad(fondo, plan, detalle.componentes, fotos, plantilla, signal);
     signal.throwIfAborted();
 
     const estado = detalle.activaId === versionId ? "vigente" : detalle.activaId ? "historica" : "inactiva";
-    return new Response(new Uint8Array(png), {
+    const headers = {
+      ...sinCache,
+      "X-Content-Type-Options": "nosniff",
+      "X-Estado-Promocion": estado,
+      "X-Paginas-Publicidad": String(plan.paginas),
+    };
+    const bytes = new Uint8Array(png);
+    if (faltantes.length) {
+      const provisional = new FormData();
+      provisional.append("vista", new Blob([bytes], { type: "image/png" }), "vista-previa.png");
+      provisional.append("faltantes", JSON.stringify(faltantes));
+      return new Response(provisional, { headers });
+    }
+    return new Response(bytes, {
       headers: {
-        ...sinCache,
+        ...headers,
         "Content-Type": "image/png",
         "Content-Disposition": `inline; filename="hidro-leufu-${id}-v${version.numero}-${plantilla}-p${pagina}.png"`,
-        "X-Content-Type-Options": "nosniff",
-        "X-Estado-Promocion": estado,
-        "X-Paginas-Publicidad": String(plan.paginas),
       },
     });
   } catch (error) {

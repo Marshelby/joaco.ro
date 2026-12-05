@@ -1,3 +1,5 @@
+export const PREFIJO_IMAGEN_PRODUCTO_LOCAL = "/products/";
+
 export const LIMITE_IMAGEN_PRODUCTO = 500000;
 export const TIPO_IMAGEN_PRODUCTO = "image/webp";
 export const BUCKET_IMAGEN_PRODUCTO = "imagenes-productos";

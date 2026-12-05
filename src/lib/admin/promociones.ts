@@ -160,7 +160,10 @@ export async function obtenerCatalogoPromociones() {
   }
 }
 
-export async function obtenerFotosComponentesPromocion(productos: string[], lectura?: LecturaPromociones) {
+export async function obtenerFotosComponentesPromocion(
+  productos: string[],
+  lectura?: LecturaPromociones & { exigirLectura?: boolean },
+) {
   const fotos = new Map<string, string | null>();
   if (!productos.length) return fotos;
 
@@ -170,6 +173,7 @@ export async function obtenerFotosComponentesPromocion(productos: string[], lect
     .in("id", [...new Set(productos)]);
   const { data, error } = await (lectura ? consulta.abortSignal(lectura.signal) : consulta);
   if (error) {
+    if (lectura?.exigirLectura) throw new Error("No se pudieron consultar las fotos de la promoción.", { cause: error });
     console.error("No se pudieron consultar las fotos de la promoción.", error.code);
     return fotos;
   }

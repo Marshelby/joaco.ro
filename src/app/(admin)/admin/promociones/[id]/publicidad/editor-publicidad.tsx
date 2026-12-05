@@ -81,7 +81,7 @@ function TarjetaPlantilla({ id, nombre, elegida, seleccionar }: {
   }, [id, intento]);
 
   return (
-    <div className="w-28 shrink-0 space-y-2 sm:w-32">
+    <div className="min-w-0 space-y-2">
       <label className="block cursor-pointer">
         <input type="radio" name="plantilla-publicidad" className="peer sr-only" checked={elegida} onChange={seleccionar} />
         <span className="block overflow-hidden rounded-lg border border-border bg-muted peer-checked:ring-2 peer-checked:ring-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4">
@@ -96,10 +96,13 @@ function TarjetaPlantilla({ id, nombre, elegida, seleccionar }: {
         </span>
       </label>
       {actual && "error" in actual && (
-        <Button title={actual.error} aria-label={`Reintentar miniatura de ${nombre}`}
-          type="button" size="sm" variant="outline" className="w-full" onClick={() => setIntento((i) => i + 1)}>
-          Reintentar
-        </Button>
+        <>
+          <p role="status" className="text-xs text-destructive">{actual.error}</p>
+          <Button aria-label={`Reintentar miniatura de ${nombre}`}
+            type="button" size="sm" variant="outline" className="w-full" onClick={() => setIntento((i) => i + 1)}>
+            Reintentar
+          </Button>
+        </>
       )}
     </div>
   );
@@ -172,7 +175,7 @@ export function EditorPublicidad({ id, version, numero, nombre, estadoInicial }:
     <div className="space-y-6">
       <fieldset className="min-w-0 rounded-xl border border-border bg-card px-4 pb-4 sm:px-5">
         <legend className="px-2 font-semibold">Selecciona tu plantilla</legend>
-        <div className="flex flex-wrap gap-4 p-2">
+        <div className="grid max-w-64 grid-cols-2 gap-3 p-2 sm:max-w-[34rem] sm:grid-cols-4">
           {plantillasPublicidad.map((opcion) => (
             <TarjetaPlantilla key={opcion.id} {...opcion} elegida={plantilla === opcion.id}
               seleccionar={() => { setPlantilla(opcion.id); setPaginas(1); irAPagina(1); }} />

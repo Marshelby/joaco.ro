@@ -3,7 +3,12 @@ import { z } from "zod";
 import { uuidPromocion } from "@/lib/admin/promociones-modelo";
 
 export const dimensionesPublicidad = { ancho: 1080, alto: 1440 } as const;
-export const plantillasPublicidad = [{ id: "superpack", nombre: "Súper Pack" }] as const;
+export const plantillasPublicidad = [
+  { id: "superpack", nombre: "Súper Pack Clásico" },
+  { id: "superpack2", nombre: "Súper Pack Frutos Rojos" },
+  { id: "superpack3", nombre: "Súper Pack Huerta" },
+  { id: "superpack4", nombre: "Súper Pack Campestre" },
+] as const;
 export const idPlantillaPublicidad = z.enum(plantillasPublicidad.map(({ id }) => id));
 export type IdPlantilla = z.infer<typeof idPlantillaPublicidad>;
 

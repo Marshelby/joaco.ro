@@ -39,29 +39,33 @@ type Composicion = {
   };
 };
 
-export const composiciones: Record<IdPlantilla, Composicion> = {
-  superpack: {
-    archivo: "superpack.webp",
-    areasProtegidas: [
-      { x: 0, y: 0, w: 1080, h: 461 },
-      { x: 0, y: 1296, w: 1080, h: 37 },
-    ],
-    margen: 56,
-    margenContacto: 22,
-    areaUtil: { x: 70, y: 482, w: 940, h: 814 },
-    productos: { x: 70, y: 482, w: 940, h: 628 },
-    precios: { x: 192, y: 1020, w: 696, h: 260 },
-    contacto: { x: 184, y: 1360, w: 712, h: 58 },
-    reglas: {
-      separacionX: 54, separacionY: 34, separacionPrecio: 16,
-      anchoMinimoFoto: 174, altoMinimoFoto: 90, ladoSuma: 44,
-    },
-    colores: {
-      tinta: "#103822", acento: "#126838", verdeOscuro: "#073820",
-      amarillo: "#ffdf59", crema: "#f6edca", contacto: "#ffffff",
-      foto: "#ffffff", bordeFoto: "#ded8bd", fotoPendiente: "#eee7ce",
-    },
+const composicionBase: Omit<Composicion, "archivo"> = {
+  areasProtegidas: [
+    { x: 0, y: 0, w: 1080, h: 461 },
+    { x: 0, y: 1296, w: 1080, h: 37 },
+  ],
+  margen: 56,
+  margenContacto: 22,
+  areaUtil: { x: 70, y: 482, w: 940, h: 814 },
+  productos: { x: 70, y: 482, w: 940, h: 628 },
+  precios: { x: 192, y: 1020, w: 696, h: 260 },
+  contacto: { x: 184, y: 1360, w: 712, h: 58 },
+  reglas: {
+    separacionX: 54, separacionY: 34, separacionPrecio: 16,
+    anchoMinimoFoto: 174, altoMinimoFoto: 90, ladoSuma: 44,
   },
+  colores: {
+    tinta: "#103822", acento: "#126838", verdeOscuro: "#073820",
+    amarillo: "#ffdf59", crema: "#f6edca", contacto: "#ffffff",
+    foto: "#ffffff", bordeFoto: "#ded8bd", fotoPendiente: "#eee7ce",
+  },
+};
+
+export const composiciones: Record<IdPlantilla, Composicion> = {
+  superpack: { ...composicionBase, archivo: "superpack.webp" },
+  superpack2: { ...composicionBase, archivo: "superpack2.webp" },
+  superpack3: { ...composicionBase, archivo: "superpack3.webp" },
+  superpack4: { ...composicionBase, archivo: "superpack4.webp" },
 };
 
 export class ErrorPublicidad extends Error {

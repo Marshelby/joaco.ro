@@ -12,6 +12,7 @@ type Composicion = {
   archivo: string;
   areasProtegidas: Caja[];
   margen: number;
+  margenContacto: number;
   areaUtil: Caja;
   productos: Caja;
   precios: Caja;
@@ -24,7 +25,17 @@ type Composicion = {
     altoMinimoFoto: number;
     filasPorCantidad?: Partial<Record<number, number[][]>>;
   };
-  colores: { tinta: string; secundario: string; acento: string; contacto: string; fotoPendiente: string };
+  colores: {
+    tinta: string;
+    acento: string;
+    verdeOscuro: string;
+    amarillo: string;
+    crema: string;
+    contacto: string;
+    foto: string;
+    bordeFoto: string;
+    fotoPendiente: string;
+  };
 };
 
 export const composiciones: Record<IdPlantilla, Composicion> = {
@@ -35,17 +46,19 @@ export const composiciones: Record<IdPlantilla, Composicion> = {
       { x: 0, y: 1296, w: 1080, h: 37 },
     ],
     margen: 56,
+    margenContacto: 22,
     areaUtil: { x: 70, y: 482, w: 940, h: 814 },
-    productos: { x: 70, y: 482, w: 940, h: 595 },
-    precios: { x: 108, y: 986, w: 864, h: 310 },
-    contacto: { x: 205, y: 1333, w: 670, h: 50 },
+    productos: { x: 70, y: 482, w: 940, h: 628 },
+    precios: { x: 192, y: 1020, w: 696, h: 260 },
+    contacto: { x: 184, y: 1360, w: 712, h: 58 },
     reglas: {
-      separacionX: 34, separacionY: 28, separacionPrecio: 18,
+      separacionX: 40, separacionY: 34, separacionPrecio: 16,
       anchoMinimoFoto: 174, altoMinimoFoto: 90,
     },
     colores: {
-      tinta: "#173b29", secundario: "#315646", acento: "#146037",
-      contacto: "#ffffff", fotoPendiente: "#e7e8e4",
+      tinta: "#103822", acento: "#126838", verdeOscuro: "#073820",
+      amarillo: "#ffdf59", crema: "#f6edca", contacto: "#ffffff",
+      foto: "#ffffff", bordeFoto: "#ded8bd", fotoPendiente: "#eee7ce",
     },
   },
 };
@@ -67,10 +80,11 @@ function seSuperponen(a: Caja, b: Caja) {
 }
 
 export function zonasPublicidad(id: IdPlantilla) {
-  const { productos, precios, contacto, areasProtegidas, margen, areaUtil } = composiciones[id];
+  const { productos, precios, contacto, areasProtegidas, margen, margenContacto, areaUtil } = composiciones[id];
   const { ancho, alto } = dimensionesPublicidad;
   const areaSegura = { x: margen, y: margen, w: ancho - margen * 2, h: alto - margen * 2 };
-  if (!contiene(areaSegura, areaUtil) || !contiene(areaSegura, contacto) ||
+  const areaSeguraContacto = { ...areaSegura, h: alto - margen - margenContacto };
+  if (!contiene(areaSegura, areaUtil) || !contiene(areaSeguraContacto, contacto) ||
       !contiene(areaUtil, productos) || !contiene(areaUtil, precios) || seSuperponen(areaUtil, contacto) ||
       [areaUtil, contacto].some((caja) => areasProtegidas.some((protegida) => seSuperponen(caja, protegida)))) {
     throw new ErrorPublicidad("Las áreas de composición de la plantilla requieren ajuste.");

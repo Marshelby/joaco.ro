@@ -120,12 +120,12 @@ export async function cargarFotoPublicidad(ruta: string | null | undefined, anch
 
   try {
     const imagen = sharp(entrada, { limitInputPixels: 16_000_000, pages: 1, failOn: "warning" });
-    const { format } = await imagen.metadata();
+    const { format, hasAlpha } = await imagen.metadata();
     if (!["webp", "jpeg", "png"].includes(format ?? "")) return { motivo: "formato de imagen no admitido" };
     // Mantiene la transparencia original y los blancos del producto.
     const raster = await imagen.autoOrient().resize(ancho, alto, { fit: "inside" })
       .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
-    return { imagen: raster };
+    return { imagen: raster, opaca: !hasAlpha };
   } catch {
     signal.throwIfAborted();
     return { motivo: "contenido corrupto o fuera de los límites de decodificación" };

@@ -10,6 +10,7 @@ export type OpcionesTipograficas = {
   negrita?: boolean;
   envolver?: boolean;
   tachado?: boolean;
+  precio?: boolean;
 };
 
 function leerIntervalos(caracteres: string) {
@@ -29,23 +30,26 @@ function escapar(texto: string) {
 }
 
 export async function ajustarTexto(valor: string, ancho: number, alto: number, max: number, min: number, color: string, {
-  negrita = true, envolver = false, tachado = false,
+  negrita = true, envolver = false, tachado = false, precio = false,
 }: OpcionesTipograficas = {}) {
-  const normalizado = valor.normalize("NFC");
+  const normalizado = precio ? valor.normalize("NFC").replace(/[\u00a0\u202f]/gu, " ") : valor.normalize("NFC");
   const disponibles = negrita ? intervalos.negrita : intervalos.regular;
   for (const caracter of normalizado) {
     const codigo = caracter.codePointAt(0)!;
-    if (!disponibles.some(({ primero, ultimo }) => codigo >= primero && codigo <= ultimo)) {
+    const admitido = precio
+      ? /^[\d$., ]$/u.test(caracter)
+      : disponibles.some(({ primero, ultimo }) => codigo >= primero && codigo <= ultimo);
+    if (!admitido) {
       throw new ErrorPublicidad(`El texto publicado contiene un carácter que la fuente publicitaria no admite (U+${codigo.toString(16).toUpperCase()}).`);
     }
   }
   const contenido = escapar(normalizado);
-  const marcado = `<span foreground="${color}"${tachado ? ' strikethrough="true"' : ""}>${contenido}</span>`;
-  const archivo = negrita ? "DejaVuSans-Bold.ttf" : "DejaVuSans.ttf";
-  const familia = negrita ? "DejaVu Sans Bold" : "DejaVu Sans";
+  const archivo = precio ? "Ubuntu-Variable.ttf" : negrita ? "DejaVuSans-Bold.ttf" : "DejaVuSans.ttf";
+  const familia = precio ? "Ubuntu Ultra-Bold" : negrita ? "DejaVu Sans Bold" : "DejaVu Sans";
   const rasterizar = (px: number) => sharp({
     text: {
-      text: marcado,
+      text: `<span foreground="${color}"${tachado ? ' strikethrough="true"' : ""}${precio
+        ? ` letter_spacing="${-Math.round(px * 17)}" font_features="pnum"` : ""}>${contenido}</span>`,
       font: `${familia} ${px}`,
       fontfile: path.join(fuentes, archivo),
       dpi: 72, rgba: true, align: "centre",

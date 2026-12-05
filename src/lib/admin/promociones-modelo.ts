@@ -52,7 +52,7 @@ export type DetallePromocion = {
     publicadaEn: string | null;
     resumen: ResumenPrecio | null;
   } | null;
-  componentes: (ComponentePromocion & { producto_id: string })[];
+  componentes: (ComponentePromocion & { producto_id: string; cantidad_presentacion_snapshot: string })[];
   historial: {
     id: string;
     numero: number;

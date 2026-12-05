@@ -22,8 +22,10 @@ type ProductoCompuesto = {
 };
 
 const porcentaje = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 4 });
-const altoMinimoEtiqueta = 44;
-const separacionFoto = 5;
+const altoMinimoEtiqueta = 52;
+const separacionFoto = 8;
+const margenFoto = 8;
+const espacioEntreEtiquetas = 5;
 
 function limpiar(valor: string) {
   return valor.normalize("NFC").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim();
@@ -43,32 +45,49 @@ async function texto(caja: Caja, valor: string, max: number, min: number, color:
   return centrar(imagen, caja);
 }
 
+function superficie(caja: Caja, fondo: string, radio: number, borde?: string): sharp.OverlayOptions {
+  const { x, y, w, h } = caja;
+  const contorno = borde ? ` stroke="${borde}" stroke-width="2"` : "";
+  return {
+    input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
+      <rect x="1" y="1" width="${w - 2}" height="${h - 2}" rx="${radio}" fill="${fondo}"${contorno}/>
+    </svg>`),
+    left: x,
+    top: y,
+  };
+}
+
 async function reservarPrecios(caja: Caja, resumen: ResumenPrecio, colores: Configuracion["colores"], numerar: boolean) {
   const descuento = Number(resumen.descuento_efectivo_porcentaje);
   const beneficios = [
     descuento > 0 && `${porcentaje.format(descuento)}% de descuento`,
     BigInt(resumen.ahorro_clp) > BigInt(0) && `Ahorras ${dineroPromocion(resumen.ahorro_clp)}`,
-  ].filter(Boolean).join("   ·   ");
+  ].filter(Boolean).join("  ·  ");
 
-  const filas = [
-    { valor: "PRECIO DEL PACK COMPLETO", h: 29, max: 26, min: 21, color: colores.tinta },
-    { valor: `Antes ${dineroPromocion(resumen.total_original_clp)}`, h: 34, max: 31, min: 23, color: colores.secundario, tachado: true },
-    { valor: dineroPromocion(resumen.total_promocional_clp), h: 122, max: 116, min: 44, color: colores.acento },
+  const altoNumeracion = numerar ? 28 : 0;
+  const altoTarjeta = beneficios ? 206 : 164;
+  if (altoTarjeta + altoNumeracion > caja.h) {
+    throw new ErrorPublicidad("El bloque económico excede el área segura de la plantilla.");
+  }
+
+  const tarjeta = { ...caja, y: caja.y + caja.h - altoTarjeta, h: altoTarjeta };
+  const inicio = tarjeta.y - altoNumeracion;
+  const interior = { x: tarjeta.x + 22, w: tarjeta.w - 44 };
+  const antes = { ...interior, y: tarjeta.y + 14, h: 32 };
+  const precio = { ...interior, y: tarjeta.y + 47, h: 107 };
+  const franja = { ...interior, y: tarjeta.y + 154, h: 40 };
+  const capas = [
+    superficie(tarjeta, colores.verdeOscuro, 32),
+    await texto(antes, `Antes ${dineroPromocion(resumen.total_original_clp)}`, 27, 22, colores.crema,
+      { negrita: false, tachado: true }),
+    await texto(precio, dineroPromocion(resumen.total_promocional_clp), 126, 36, colores.amarillo, { precio: true }),
   ];
-  if (beneficios) filas.push({ valor: beneficios, h: 37, max: 31, min: 21, color: colores.tinta });
-
-  const altoNumeracion = numerar ? 27 : 0;
-  const separacion = 5;
-  const alto = filas.reduce((total, fila) => total + fila.h + separacion, altoNumeracion);
-  if (alto > caja.h) throw new ErrorPublicidad("El bloque económico excede el área segura de la plantilla.");
-
-  const inicio = caja.y + caja.h - alto;
-  let y = inicio + altoNumeracion;
-  const capas = await Promise.all(filas.map((fila) => {
-    const cajaFila = { ...caja, y, h: fila.h };
-    y += fila.h + separacion;
-    return texto(cajaFila, fila.valor, fila.max, fila.min, fila.color, { tachado: fila.tachado });
-  }));
+  if (beneficios) {
+    capas.push(
+      superficie(franja, colores.amarillo, 20),
+      await texto({ ...franja, x: franja.x + 12, w: franja.w - 24 }, beneficios, 25, 19, colores.verdeOscuro),
+    );
+  }
   return { inicio, capas, numeracion: { ...caja, y: inicio, h: altoNumeracion } };
 }
 
@@ -121,17 +140,41 @@ function geometria(area: Caja, filas: number[], reglas: Configuracion["reglas"])
   return { celdas, interiores, entreFilas };
 }
 
+function pesoPublicidad(cantidad: string, contenido: string) {
+  // Las presentaciones de peso fijo se compran en cantidades enteras.
+  const [entero, decimal = ""] = contenido.split(".");
+  const milesimas = BigInt(entero + decimal.padEnd(3, "0")) * BigInt(cantidad.split(".")[0]);
+  const kg = (milesimas / BigInt(1000)).toLocaleString("es-CL");
+  const fraccion = (milesimas % BigInt(1000)).toString().padStart(3, "0").replace(/0+$/, "");
+  return fraccion ? `${kg},${fraccion} kg` : `${kg} kg`;
+}
+
 function textoComercial(linea: Linea) {
-  const nombre = limpiar(linea.nombre_producto_snapshot);
+  const modo = linea.modo_cantidad_snapshot;
+  const unidad = linea.unidad_snapshot.trim().toUpperCase();
+  const cantidad = Number(linea.cantidad);
   const presentacion = limpiar(linea.nombre_presentacion_snapshot);
-  const cantidad = formatearCantidadPreparacionEntrega(
-    Number(linea.cantidad), linea.nombre_presentacion_snapshot, linea.unidad_snapshot, linea.modo_cantidad_snapshot,
-  );
-  const normalizar = (valor: string) => valor.toLocaleLowerCase("es-CL").replace(/\s+/gu, "");
-  const unidadCantidad = cantidad.slice(cantidad.indexOf(" ") + 1);
-  const equivalentes = [nombre, cantidad, unidadCantidad].map(normalizar);
-  const distinta = presentacion && !equivalentes.includes(normalizar(presentacion));
-  return { id: linea.producto_id, nombre, detalle: distinta ? `${presentacion} · ${cantidad}` : cantidad };
+  let nombre = limpiar(linea.nombre_producto_snapshot);
+  let detalle: string;
+  if (modo === "presentacion_cerrada") {
+    // Usa el mismo reconocimiento de formatos que asigna el modo en la cotización.
+    const formato = presentacion.toLocaleLowerCase("es-CL").match(/saco|malla|caja|paquete|docena/)?.[0];
+    const etiqueta = cantidad === 1 ? (formato ?? "presentación") : (formato ? `${formato}s` : "presentaciones");
+    detalle = `${porcentaje.format(cantidad)} ${etiqueta}`;
+  } else if (modo === "unidad" && unidad === "KG") {
+    detalle = pesoPublicidad(linea.cantidad, linea.cantidad_presentacion_snapshot);
+  } else {
+    // En modo fraccionable la cantidad ya está expresada en kilos.
+    detalle = formatearCantidadPreparacionEntrega(cantidad, presentacion, unidad, modo);
+  }
+
+  if (modo !== "presentacion_cerrada" && unidad === "KG") {
+    const pesoFinal = nombre.match(/\s+(\d+(?:[.,]\d+)?)\s*kg$/iu);
+    if (pesoFinal && Number(pesoFinal[1].replace(",", ".")) === Number(linea.cantidad_presentacion_snapshot)) {
+      nombre = nombre.slice(0, -pesoFinal[0].length).trimEnd();
+    }
+  }
+  return { id: linea.producto_id, nombre, detalle };
 }
 
 function prepararEtiquetas(config: Configuracion) {
@@ -139,7 +182,7 @@ function prepararEtiquetas(config: Configuracion) {
   const { colores, reglas } = config;
   return (producto: ReturnType<typeof textoComercial>, caja: Caja) => {
     const ancho = caja.w - 12;
-    const disponible = caja.h - reglas.altoMinimoFoto - separacionFoto - 4;
+    const disponible = caja.h - reglas.altoMinimoFoto - separacionFoto - espacioEntreEtiquetas;
     const clave = JSON.stringify([producto.nombre, producto.detalle, ancho, disponible]);
     const guardado = cache.get(clave);
     if (guardado) return guardado;
@@ -147,13 +190,13 @@ function prepararEtiquetas(config: Configuracion) {
     const preparar = async () => {
       const grande = caja.h >= 300;
       const compacto = caja.h < 190;
-      const maxDetalle = grande ? 29 : compacto ? 21 : 24;
-      const altoDetalle = Math.min(disponible - 24, grande ? 60 : 48);
-      for (const max of [maxDetalle, 20]) {
-        const detalle = await ajustarTexto(producto.detalle, ancho, altoDetalle, max, 20, colores.secundario, { envolver: true });
+      const maxDetalle = grande ? 38 : compacto ? 28 : 33;
+      const altoDetalle = Math.min(disponible - 24, grande ? 64 : 52);
+      for (const max of [maxDetalle, 22]) {
+        const detalle = await ajustarTexto(producto.detalle, ancho, altoDetalle, max, 22, colores.acento, { envolver: true });
         if (!detalle) return null;
-        const nombre = await ajustarTexto(producto.nombre, ancho, Math.min(disponible - detalle.info.height, grande ? 100 : 68),
-          grande ? 36 : compacto ? 26 : 30, 23, colores.tinta, { envolver: true });
+        const nombre = await ajustarTexto(producto.nombre, ancho, Math.min(disponible - detalle.info.height, grande ? 108 : 76),
+          grande ? 46 : compacto ? 31 : 37, 23, colores.tinta, { envolver: true });
         if (nombre) return { nombre, detalle };
       }
       return null;
@@ -188,9 +231,9 @@ async function distribuirProductos(
       const impreso = await etiquetas(producto, caja);
       if (!impreso) break;
 
-      const altoEtiqueta = Math.max(altoMinimoEtiqueta, impreso.nombre.info.height + impreso.detalle.info.height + 4);
+      const altoEtiqueta = Math.max(altoMinimoEtiqueta, impreso.nombre.info.height + impreso.detalle.info.height + espacioEntreEtiquetas);
       const altoFoto = caja.h - altoEtiqueta - separacionFoto;
-      const anchoFoto = Math.min(caja.w - 12, Math.max(reglas.anchoMinimoFoto, Math.floor(altoFoto * 1.8)));
+      const anchoFoto = Math.min(caja.w - 12, Math.max(reglas.anchoMinimoFoto, Math.floor(altoFoto * 1.55)));
       if (altoFoto < reglas.altoMinimoFoto) break;
       const yTexto = caja.y + altoFoto + separacionFoto;
       preparados.push({
@@ -199,7 +242,7 @@ async function distribuirProductos(
         foto: { x: caja.x + Math.floor((caja.w - anchoFoto) / 2), y: caja.y, w: anchoFoto, h: altoFoto },
         textos: [
           centrar(impreso.nombre, { ...caja, y: yTexto, h: impreso.nombre.info.height }),
-          centrar(impreso.detalle, { ...caja, y: yTexto + impreso.nombre.info.height + 4, h: impreso.detalle.info.height }),
+          centrar(impreso.detalle, { ...caja, y: yTexto + impreso.nombre.info.height + espacioEntreEtiquetas, h: impreso.detalle.info.height }),
         ],
       });
     }
@@ -282,7 +325,7 @@ export async function planificarPublicidad(
     if (!paginas) continue;
     const actual = paginas[pagina - 1];
     if (!actual) throw new ErrorPublicidad("Esta página de la composición no existe.", 404);
-    economia.capas.push(await texto(economia.numeracion, `Componentes del pack · ${pagina} de ${total}`, 23, 19, colores.secundario));
+    economia.capas.push(await texto(economia.numeracion, `Precio del pack completo  ·  Página ${pagina} de ${total}`, 22, 18, colores.tinta));
     return { ...actual, paginas: total, economia: economia.capas, contacto: zonas.contacto };
   }
   throw new ErrorPublicidad("Algún nombre o presentación no cabe con un tamaño legible en la plantilla.");
@@ -313,15 +356,30 @@ export async function componerPublicidad(
     const lote = await Promise.allSettled(cargas.slice(i, i + 6).map(async (producto) => {
       const ancho = producto.visible ? producto.foto.w : 16;
       const alto = producto.visible ? producto.foto.h : 16;
-      const { imagen, motivo } = await cargarFotoPublicidad(fotos.get(producto.id), ancho, alto, signal);
+      const margen = producto.visible ? margenFoto : 0;
+      const { imagen, motivo, opaca } = await cargarFotoPublicidad(fotos.get(producto.id), ancho - 2 * margen, alto - 2 * margen, signal);
       const pendiente = imagen ? null : `${producto.nombre} (${motivo})`;
       if (!producto.visible) return { pendiente, capas: [] };
 
-      if (imagen) return { pendiente: null, capas: [centrar(imagen, producto.foto), ...producto.textos] };
-      const neutro = await sharp({ create: {
-        width: Math.floor(ancho * .6), height: Math.floor(alto * .74), channels: 4, background: colores.fotoPendiente,
-      } }).png().toBuffer({ resolveWithObject: true });
-      return { pendiente, capas: [centrar(neutro, producto.foto), ...producto.textos] };
+      if (imagen) {
+        const { width, height } = imagen.info;
+        const marco = {
+          x: producto.foto.x + Math.floor((ancho - width) / 2) - margen,
+          y: producto.foto.y + Math.floor((alto - height) / 2) - margen,
+          w: width + 2 * margen,
+          h: height + 2 * margen,
+        };
+        const base = opaca ? [superficie(marco, colores.foto, 10, colores.bordeFoto)] : [];
+        return { pendiente: null, capas: [...base, centrar(imagen, producto.foto), ...producto.textos] };
+      }
+      const w = Math.floor(ancho * .7);
+      const h = Math.floor(alto * .78);
+      const marcador = {
+        x: producto.foto.x + Math.floor((ancho - w) / 2),
+        y: producto.foto.y + Math.floor((alto - h) / 2),
+        w, h,
+      };
+      return { pendiente, capas: [superficie(marcador, colores.fotoPendiente, 14, colores.bordeFoto), ...producto.textos] };
     }));
     for (const resultado of lote) {
       if (resultado.status === "rejected") throw resultado.reason;
@@ -330,8 +388,23 @@ export async function componerPublicidad(
     }
   }
 
-  for (const caja of plan.sumas) capas.push(await texto(caja, "+", caja.h <= 28 ? 29 : 39, 24, colores.acento));
-  capas.push(await texto(plan.contacto, "hidroleufu.cl   ·   +56 9 3620 8602", 30, 23, colores.contacto));
+  for (const caja of plan.sumas) {
+    const lado = Math.min(caja.w, caja.h, 32);
+    const insignia = {
+      x: caja.x + Math.floor((caja.w - lado) / 2),
+      y: caja.y + Math.floor((caja.h - lado) / 2),
+      w: lado, h: lado,
+    };
+    capas.push(
+      superficie(insignia, colores.amarillo, lado / 2),
+      await texto(insignia, "+", 26, 20, colores.verdeOscuro),
+    );
+  }
+  const contacto = { ...plan.contacto, x: plan.contacto.x + 22, w: plan.contacto.w - 44 };
+  capas.push(
+    superficie(plan.contacto, colores.verdeOscuro, 29),
+    await texto(contacto, "hidroleufu.cl   ·   +56 9 5487 8711", 32, 24, colores.contacto),
+  );
 
   const { ancho, alto } = dimensionesPublicidad;
   signal.throwIfAborted();

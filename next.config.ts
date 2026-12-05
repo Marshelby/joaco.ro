@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/admin/promociones/publicidad": [
       "./src/lib/admin/publicidad-promociones/fuentes/*.ttf",
+      "./src/lib/admin/publicidad-promociones/fuentes/LICENSE*.txt",
       `./public${PREFIJO_IMAGEN_PRODUCTO_LOCAL}**/*`,
     ],
   },

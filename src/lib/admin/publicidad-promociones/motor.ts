@@ -387,6 +387,13 @@ export async function componerPublicidad(
   const capas = [...plan.economia];
   const faltantes = new Set<string>();
 
+  // Las etiquetas pueden dejar alturas distintas. El marco común cabe en todas las cajas de la página.
+  const marco = {
+    ancho: Math.min(...plan.productos.map(({ foto }) => foto.w)),
+    alto: Math.min(...plan.productos.map(({ foto }) => foto.h)),
+    color: colores.acento,
+    cantidad: plan.productos.length,
+  };
   const visibles = new Set(plan.productos.map((producto) => producto.id));
   const otrasPaginas = new Map(componentes.filter((linea) => !visibles.has(linea.producto_id))
     .map((linea) => [linea.producto_id, limpiar(linea.nombre_producto_snapshot)] as const));
@@ -400,7 +407,9 @@ export async function componerPublicidad(
     const lote = await Promise.allSettled(cargas.slice(i, i + 6).map(async (producto) => {
       const ancho = producto.visible ? producto.foto.w : 16;
       const alto = producto.visible ? producto.foto.h : 16;
-      const { imagen, motivo } = await cargarFotoPublicidad(fotos.get(producto.id), ancho, alto, signal, producto.visible);
+      const { imagen, motivo } = await cargarFotoPublicidad(
+        fotos.get(producto.id), ancho, alto, signal, producto.visible ? marco : undefined,
+      );
       const pendiente = imagen ? null : `${producto.nombre} (${motivo})`;
       if (!producto.visible) return { pendiente, capas: [] };
 

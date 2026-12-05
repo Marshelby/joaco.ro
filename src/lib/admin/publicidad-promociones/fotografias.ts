@@ -193,7 +193,52 @@ function medirAlfa(datos: Buffer, ancho: number, alto: number) {
   };
 }
 
-async function tratarFoto(imagen: sharp.Sharp, ancho: number, alto: number, signal: AbortSignal) {
+type MarcoFoto = { ancho: number; alto: number; color: string; cantidad: number };
+
+async function enmarcarFoto(imagen: sharp.Sharp, marco: MarcoFoto, signal: AbortSignal) {
+  const { ancho, alto, color, cantidad } = marco;
+  const lado = Math.min(ancho, alto);
+  const escala = Math.min(1, lado / 300, Math.sqrt(3 / cantidad));
+  const desenfoque = 1.3 + 2.5 * escala;
+  const descenso = 1 + 2 * escala;
+  const margen = Math.ceil(3 * desenfoque);
+  const w = ancho - 2 * margen;
+  const h = alto - 2 * margen - Math.ceil(descenso);
+  const radio = Math.min(5 + 12 * escala, w / 2, h / 2);
+  const grosor = .9 + .65 * escala;
+  const interior = Math.ceil(grosor) + Math.round(1 + 2 * escala);
+  const apertura = `<rect x="0" y="0" width="${w}" height="${h}" rx="${radio}" fill="white"/>`;
+  const mascara = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${apertura}</svg>`);
+
+  const foto = await imagen.resize(w - 2 * interior, h - 2 * interior, {
+    fit: "contain", position: "centre", background: "#ffffff",
+  }).flatten({ background: "#ffffff" }).extend({
+    top: interior, right: interior, bottom: interior, left: interior, background: "#ffffff",
+  }).timeout({ seconds: 3 }).png().toBuffer();
+  signal.throwIfAborted();
+  const recorte = await sharp(foto).ensureAlpha().composite([{ input: mascara, blend: "dest-in" }])
+    .timeout({ seconds: 3 }).png().toBuffer();
+
+  const sombra = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${ancho}" height="${alto}">
+    <defs><filter id="sombra" filterUnits="userSpaceOnUse" x="0" y="0" width="${ancho}" height="${alto}">
+      <feGaussianBlur stdDeviation="${desenfoque}"/>
+    </filter></defs>
+    <rect x="${margen}" y="${margen + descenso}" width="${w}" height="${h}" rx="${radio}"
+      fill="#111916" fill-opacity="${.13 + .06 * escala}" filter="url(#sombra)"/>
+  </svg>`);
+  const mitad = grosor / 2;
+  const contorno = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
+    <rect x="${mitad}" y="${mitad}" width="${w - grosor}" height="${h - grosor}" rx="${radio - mitad}"
+      fill="none" stroke="${color}" stroke-width="${grosor}"/>
+  </svg>`);
+  signal.throwIfAborted();
+  return sharp(sombra).composite([
+    { input: recorte, left: margen, top: margen },
+    { input: contorno, left: margen, top: margen },
+  ]).timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
+}
+
+async function tratarFoto(imagen: sharp.Sharp, ancho: number, alto: number, signal: AbortSignal, marco: MarcoFoto) {
   const { data, info } = await imagen.clone().autoOrient()
     .resize(ladoMaximoAnalisis, ladoMaximoAnalisis, { fit: "inside", withoutEnlargement: true })
     .toColourspace("srgb").ensureAlpha().raw().timeout({ seconds: 3 }).toBuffer({ resolveWithObject: true });
@@ -210,11 +255,13 @@ async function tratarFoto(imagen: sharp.Sharp, ancho: number, alto: number, sign
   const area = alfa.region.width * alfa.region.height;
   const sombra = alfa.transparentes >= total * .08 && alfa.visibles >= area * .25 &&
     Math.min(ancho, alto) >= 48 && Math.min(alfa.region.width, alfa.region.height) >= 12;
-  const reserva = sombra ? Math.max(4, Math.min(12, Math.round(Math.min(ancho, alto) * .04))) : 0;
-  const foto = await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } })
-    .extract(alfa.region).resize(ancho, alto - reserva, { fit: "inside" })
+  const producto = sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } })
+    .extract(alfa.region);
+  if (!sombra) return { imagen: await enmarcarFoto(producto, marco, signal) };
+
+  const reserva = Math.max(4, Math.min(12, Math.round(Math.min(ancho, alto) * .04)));
+  const foto = await producto.resize(ancho, alto - reserva, { fit: "inside" })
     .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
-  if (!sombra) return { imagen: foto };
 
   const { width, height } = foto.info;
   const altoCapa = height + reserva;
@@ -236,7 +283,7 @@ type FotoPublicidad = { imagen: { data: Buffer; info: sharp.OutputInfo }; motivo
   { imagen?: never; motivo: string };
 
 export async function cargarFotoPublicidad(
-  ruta: string | null | undefined, ancho: number, alto: number, signal: AbortSignal, visible: boolean,
+  ruta: string | null | undefined, ancho: number, alto: number, signal: AbortSignal, marco?: MarcoFoto,
 ): Promise<FotoPublicidad> {
   if (!ruta) return { motivo: "el catálogo no tiene una fotografía asignada" };
   if (ruta.length > 2048) return { motivo: "ruta fuera del límite admitido" };
@@ -255,10 +302,15 @@ export async function cargarFotoPublicidad(
     const imagen = sharp(entrada, { limitInputPixels: 16_000_000, pages: 1, failOn: "warning" });
     const { format } = await imagen.metadata();
     if (!["webp", "jpeg", "png"].includes(format ?? "")) return { motivo: "formato de imagen no admitido" };
-    if (visible) {
+    if (marco) {
       try {
-        const tratada = await tratarFoto(imagen, ancho, alto, signal);
+        const tratada = await tratarFoto(imagen, ancho, alto, signal, marco);
         if (tratada) return tratada;
+      } catch {
+        signal.throwIfAborted();
+      }
+      try {
+        return { imagen: await enmarcarFoto(imagen.clone().autoOrient(), marco, signal) };
       } catch {
         signal.throwIfAborted();
         // Si falla el tratamiento opcional, aún se puede componer la foto original.

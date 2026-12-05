@@ -3,7 +3,6 @@ import "server-only";
 import sharp from "sharp";
 
 import { dineroPromocion, type DetallePromocion, type ResumenPrecio } from "@/lib/admin/promociones-modelo";
-import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 
 import { cargarFotoPublicidad } from "./fotografias";
 import { dimensionesPublicidad, type IdPlantilla } from "./opciones";
@@ -13,6 +12,7 @@ import { ajustarTexto, type OpcionesTipograficas } from "./tipografia";
 type Linea = DetallePromocion["componentes"][number];
 type Configuracion = typeof composiciones[IdPlantilla];
 type Imagen = NonNullable<Awaited<ReturnType<typeof ajustarTexto>>>;
+type FilaEtiqueta = Imagen[];
 
 type ProductoCompuesto = {
   id: string;
@@ -21,7 +21,7 @@ type ProductoCompuesto = {
   textos: sharp.OverlayOptions[];
 };
 
-const porcentaje = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 4 });
+const numeroCantidad = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 3 });
 const altoMinimoEtiqueta = 52;
 const separacionFoto = 8;
 const margenFoto = 8;
@@ -58,14 +58,10 @@ function superficie(caja: Caja, fondo: string, radio: number, borde?: string): s
 }
 
 async function reservarPrecios(caja: Caja, resumen: ResumenPrecio, colores: Configuracion["colores"], numerar: boolean) {
-  const descuento = Number(resumen.descuento_efectivo_porcentaje);
-  const beneficios = [
-    descuento > 0 && `${porcentaje.format(descuento)}% de descuento`,
-    BigInt(resumen.ahorro_clp) > BigInt(0) && `Ahorras ${dineroPromocion(resumen.ahorro_clp)}`,
-  ].filter(Boolean).join("  ·  ");
+  const ahorro = BigInt(resumen.ahorro_clp) > BigInt(0) ? `Ahorras ${dineroPromocion(resumen.ahorro_clp)}` : null;
 
   const altoNumeracion = numerar ? 28 : 0;
-  const altoTarjeta = beneficios ? 206 : 164;
+  const altoTarjeta = ahorro ? 206 : 164;
   if (altoTarjeta + altoNumeracion > caja.h) {
     throw new ErrorPublicidad("El bloque económico excede el área segura de la plantilla.");
   }
@@ -82,10 +78,11 @@ async function reservarPrecios(caja: Caja, resumen: ResumenPrecio, colores: Conf
       { negrita: false, tachado: true }),
     await texto(precio, dineroPromocion(resumen.total_promocional_clp), 126, 36, colores.amarillo, { precio: true }),
   ];
-  if (beneficios) {
+  if (ahorro) {
     capas.push(
       superficie(franja, colores.amarillo, 20),
-      await texto({ ...franja, x: franja.x + 12, w: franja.w - 24 }, beneficios, 25, 19, colores.verdeOscuro),
+      await texto({ ...franja, x: franja.x + 12, w: franja.w - 24 }, ahorro, 39, 24, colores.verdeOscuro,
+        { negrita: true }),
     );
   }
   return { inicio, capas, numeracion: { ...caja, y: inicio, h: altoNumeracion } };
@@ -142,7 +139,17 @@ function pesoPublicidad(cantidad: string, contenido: string) {
   const milesimas = BigInt(entero + decimal.padEnd(3, "0")) * BigInt(cantidad.split(".")[0]);
   const kg = (milesimas / BigInt(1000)).toLocaleString("es-CL");
   const fraccion = (milesimas % BigInt(1000)).toString().padStart(3, "0").replace(/0+$/, "");
-  return fraccion ? `${kg},${fraccion} kg` : `${kg} kg`;
+  return fraccion ? `${kg},${fraccion} kilos` : `${kg} ${milesimas === BigInt(1000) ? "kilo" : "kilos"}`;
+}
+
+function quitarFormatoRedundante(nombre: string, formato: string) {
+  const variantes = formato === "unidad" ? "unidades|unidad" : `${formato}s?`;
+  const patron = `(?:${variantes})`;
+  // Un formato al borde del nombre o ante su medida final funciona como descriptor.
+  const prefijo = new RegExp(`^${patron}\\s+(?:de\\s+)?`, "iu");
+  const sufijo = new RegExp(`\\s+${patron}(?=$|\\s+\\d+(?:[.,]\\d+)?\\s*(?:kg|kilos?|und\\.?|unidades?)$)`, "iu");
+  const sinPrefijo = nombre.replace(prefijo, "");
+  return (sinPrefijo === nombre ? nombre.replace(sufijo, "") : sinPrefijo).trim() || nombre;
 }
 
 function textoComercial(linea: Linea) {
@@ -150,50 +157,73 @@ function textoComercial(linea: Linea) {
   const unidad = linea.unidad_snapshot.trim().toUpperCase();
   const cantidad = Number(linea.cantidad);
   const presentacion = limpiar(linea.nombre_presentacion_snapshot);
-  let nombre = limpiar(linea.nombre_producto_snapshot);
+  const nombre = limpiar(linea.nombre_producto_snapshot);
+  let etiquetaProducto = nombre;
   let detalle: string;
   if (modo === "presentacion_cerrada") {
     // Usa el mismo reconocimiento de formatos que asigna el modo en la cotización.
     const formato = presentacion.toLocaleLowerCase("es-CL").match(/saco|malla|caja|paquete|docena/)?.[0];
     const etiqueta = cantidad === 1 ? (formato ?? "presentación") : (formato ? `${formato}s` : "presentaciones");
-    detalle = `${porcentaje.format(cantidad)} ${etiqueta}`;
+    detalle = `${numeroCantidad.format(cantidad)} ${etiqueta}`;
+    if (formato) etiquetaProducto = quitarFormatoRedundante(nombre, formato);
   } else if (modo === "unidad" && unidad === "KG") {
     detalle = pesoPublicidad(linea.cantidad, linea.cantidad_presentacion_snapshot);
+  } else if (modo === "kg_fraccionable") {
+    detalle = `${numeroCantidad.format(cantidad)} ${cantidad === 1 ? "kilo" : "kilos"}`;
   } else {
-    // En modo fraccionable la cantidad ya está expresada en kilos.
-    detalle = formatearCantidadPreparacionEntrega(cantidad, presentacion, unidad, modo);
+    detalle = `${numeroCantidad.format(cantidad)} ${cantidad === 1 ? "unidad" : "unidades"}`;
+    etiquetaProducto = quitarFormatoRedundante(nombre, "unidad");
   }
 
   if (modo !== "presentacion_cerrada" && unidad === "KG") {
     const pesoFinal = nombre.match(/\s+(\d+(?:[.,]\d+)?)\s*kg$/iu);
     if (pesoFinal && Number(pesoFinal[1].replace(",", ".")) === Number(linea.cantidad_presentacion_snapshot)) {
-      nombre = nombre.slice(0, -pesoFinal[0].length).trimEnd();
+      etiquetaProducto = nombre.slice(0, -pesoFinal[0].length).trimEnd();
     }
   }
-  return { id: linea.producto_id, nombre, detalle };
+  return { id: linea.producto_id, nombre, etiqueta: etiquetaProducto, detalle: `${detalle} de` };
+}
+
+function altoFilaEtiqueta(fila: FilaEtiqueta) {
+  return Math.max(...fila.map((imagen) => imagen.info.height));
 }
 
 function prepararEtiquetas(config: Configuracion) {
-  const cache = new Map<string, Promise<{ nombre: Imagen; detalle: Imagen } | null>>();
+  const cache = new Map<string, Promise<FilaEtiqueta[] | null>>();
   const { colores, reglas } = config;
   return (producto: ReturnType<typeof textoComercial>, caja: Caja) => {
     const ancho = caja.w - 12;
     const disponible = caja.h - reglas.altoMinimoFoto - separacionFoto - espacioEntreEtiquetas;
-    const clave = JSON.stringify([producto.nombre, producto.detalle, ancho, disponible]);
+    const clave = JSON.stringify([producto.etiqueta, producto.detalle, ancho, disponible]);
     const guardado = cache.get(clave);
     if (guardado) return guardado;
 
-    const preparar = async () => {
+    const preparar = async (): Promise<FilaEtiqueta[] | null> => {
       const grande = caja.h >= 300;
       const compacto = caja.h < 190;
-      const maxDetalle = grande ? 38 : compacto ? 28 : 33;
+      const maxDetalle = grande ? 46 : compacto ? 32 : 39;
+      const maxNombre = grande ? 36 : compacto ? 25 : 31;
       const altoDetalle = Math.min(disponible - 24, grande ? 64 : 52);
+      const medirNombre = (valor: string, anchoMaximo: number, alto: number, max: number) =>
+        ajustarTexto(valor, anchoMaximo, alto, max, 20, colores.tinta, { negrita: false });
+
       for (const max of [maxDetalle, 22]) {
-        const detalle = await ajustarTexto(producto.detalle, ancho, altoDetalle, max, 22, colores.acento, { envolver: true });
+        const detalle = await ajustarTexto(producto.detalle, ancho, altoDetalle, max, 22, colores.acento);
         if (!detalle) return null;
-        const nombre = await ajustarTexto(producto.nombre, ancho, Math.min(disponible - detalle.info.height, grande ? 108 : 76),
-          grande ? 46 : compacto ? 31 : 37, 23, colores.tinta, { envolver: true });
-        if (nombre) return { nombre, detalle };
+        const nombre = await medirNombre(producto.etiqueta, ancho, disponible - detalle.info.height,
+          max === 22 ? 20 : maxNombre);
+        if (nombre) return [[detalle], [nombre]];
+        if (max !== 22) continue;
+
+        // Si el nombre completo no cabe en la segunda línea, empieza junto a la cantidad.
+        const palabras = producto.etiqueta.split(" ");
+        const anchoRestante = ancho - detalle.info.width - espacioEntreEtiquetas;
+        for (let i = 1; i < palabras.length && anchoRestante > 0; i += 1) {
+          const inicio = await medirNombre(palabras.slice(0, i).join(" "), anchoRestante, detalle.info.height, 20);
+          if (!inicio) break;
+          const final = await medirNombre(palabras.slice(i).join(" "), ancho, disponible - detalle.info.height, 20);
+          if (final) return [[detalle, inicio], [final]];
+        }
       }
       return null;
     };
@@ -227,19 +257,31 @@ async function distribuirProductos(
       const impreso = await etiquetas(producto, caja);
       if (!impreso) break;
 
-      const altoEtiqueta = Math.max(altoMinimoEtiqueta, impreso.nombre.info.height + impreso.detalle.info.height + espacioEntreEtiquetas);
+      const altoEtiqueta = Math.max(altoMinimoEtiqueta,
+        impreso.reduce((total, fila) => total + altoFilaEtiqueta(fila), 0) + espacioEntreEtiquetas);
       const altoFoto = caja.h - altoEtiqueta - separacionFoto;
       const anchoFoto = Math.min(caja.w - 12, Math.max(reglas.anchoMinimoFoto, Math.floor(altoFoto * 1.55)));
       if (altoFoto < reglas.altoMinimoFoto) break;
-      const yTexto = caja.y + altoFoto + separacionFoto;
+      let yTexto = caja.y + altoFoto + separacionFoto;
+      const textos = impreso.flatMap((fila) => {
+        const h = altoFilaEtiqueta(fila);
+        const anchoFila = fila.reduce((total, imagen) => total + imagen.info.width, 0) +
+          (fila.length - 1) * espacioEntreEtiquetas;
+        let x = caja.x + Math.floor((caja.w - anchoFila) / 2);
+        const capas = fila.map((imagen) => {
+          const w = imagen.info.width;
+          const capa = centrar(imagen, { x, y: yTexto, w, h });
+          x += w + espacioEntreEtiquetas;
+          return capa;
+        });
+        yTexto += h + espacioEntreEtiquetas;
+        return capas;
+      });
       preparados.push({
         id: producto.id,
         nombre: producto.nombre,
         foto: { x: caja.x + Math.floor((caja.w - anchoFoto) / 2), y: caja.y, w: anchoFoto, h: altoFoto },
-        textos: [
-          centrar(impreso.nombre, { ...caja, y: yTexto, h: impreso.nombre.info.height }),
-          centrar(impreso.detalle, { ...caja, y: yTexto + impreso.nombre.info.height + espacioEntreEtiquetas, h: impreso.detalle.info.height }),
-        ],
+        textos,
       });
     }
     if (preparados.length !== productos.length) continue;

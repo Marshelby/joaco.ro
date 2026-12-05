@@ -25,7 +25,7 @@ export function OrderDetailModal({ children, title = "Detalle de pedido", closeH
 
   const vistaPedidoRuta = vistaRuta && !customerOpen;
 
-  return <OrderCustomerNavigation.Provider value={{ messagesOpen, setMessagesOpen, customerOpen, setCustomerOpen, customerAnchor, setCustomerAnchor }}><Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
+  return <OrderCustomerNavigation.Provider value={{ cerrar: close, messagesOpen, setMessagesOpen, customerOpen, setCustomerOpen, customerAnchor, setCustomerAnchor }}><Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm" />
       <Dialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5">

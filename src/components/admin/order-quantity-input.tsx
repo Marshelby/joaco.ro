@@ -20,17 +20,22 @@ type Props = {
   disabled?: boolean;
   maximum?: number;
   compact?: boolean;
+  conservarEntrada?: boolean;
 };
 
-export function OrderQuantityInput({ item, label, value, onValueChange, className, required, disabled, maximum, compact }: Props) {
+export function normalizarCantidadAsistente(valor: string) {
+  return /[.,]$/.test(valor.trim()) ? "" : valor.replace(",", ".");
+}
+
+export function OrderQuantityInput({ item, label, value, onValueChange, className, required, disabled, maximum, compact, conservarEntrada }: Props) {
   const fractional = isFractionalKgItem(item);
-  const cantidad = Number(value);
+  const cantidad = Number(conservarEntrada ? normalizarCantidadAsistente(value) : value);
   const anterior = adjustCartQuantity(item, cantidad, -1);
   const siguiente = adjustCartQuantity(item, cantidad, 1);
   const valido = isValidCartQuantity(item, cantidad);
   const limite = getCartQuantityMaximum(item) ?? maximum;
   const paso = fractional ? "0,1 kg" : "1 presentación";
-  const input = <input type="number" aria-label={label} inputMode={fractional ? "decimal" : "numeric"}
+  const input = <input type={conservarEntrada ? "text" : "number"} aria-label={label} inputMode={fractional ? "decimal" : "numeric"}
     min={getCartQuantityMinimum(item)} max={limite} step={getCartQuantityInputStep(item)}
     value={value} required={required} disabled={disabled} onChange={(event) => onValueChange(event.target.value)}
     className={fractional || compact ? `${className} min-w-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none` : className} />;

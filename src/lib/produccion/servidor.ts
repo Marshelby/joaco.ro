@@ -4,13 +4,17 @@ import { redirect } from "next/navigation";
 import { crearClienteSupabaseServidor } from "@/lib/supabase/server";
 import type { Lugar, Unidad, Configuracion } from "./contrato";
 
-export async function administradorProduccion() {
+export async function identificarAdministradorProduccion() {
   const cliente = await crearClienteSupabaseServidor();
   const { data, error } = await cliente.auth.getUser();
   if (error || !data.user) redirect("/iniciar-sesion");
   const { data: admin, error: permiso } = await cliente.rpc("es_admin");
   if (permiso || admin !== true) redirect("/");
-  return cliente;
+  return { cliente, identidad: data.user.id };
+}
+
+export async function administradorProduccion() {
+  return (await identificarAdministradorProduccion()).cliente;
 }
 
 export async function consultarProduccion(incluirAutorConfiguracion = false) {

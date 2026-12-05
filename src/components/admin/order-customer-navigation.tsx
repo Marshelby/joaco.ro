@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ActionLink } from "@/components/ui/action-link";
 
 export const OrderCustomerNavigation = createContext<{
+  cerrar: () => void;
   messagesOpen: boolean;
   setMessagesOpen: (open: boolean) => void;
   customerOpen: boolean;

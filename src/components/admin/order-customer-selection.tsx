@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrderDraftField } from "./order-draft-storage";
 import { useOrderStep, useOrderWizard } from "@/components/admin/order-wizard";
 import { OrderProductSelection } from "@/components/admin/order-product-selection";
 import { useEffect, useId, useRef, useState } from "react";
@@ -21,13 +22,13 @@ type Solicitud = Awaited<ReturnType<typeof import("@/app/(admin)/admin/posibles-
 
 export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicitud }: { inicial: Seleccion | null; reciclado?: Reciclado | null; aceptacion?: Aceptacion; solicitud?: Solicitud }) {
   const precarga = aceptacion ?? reciclado ?? solicitud;
-  const [seleccion, setSeleccion] = useState(inicial);
-  const [clienteIdElegido, setClienteIdElegido] = useState(aceptacion?.entrega.clienteId ?? inicial?.cliente.id ?? null);
-  const [ubicacionId, setUbicacionId] = useState(precarga?.ubicacionId ?? (inicial?.ubicaciones.length === 1 ? inicial.ubicaciones[0].id : ""));
-  const [buscadorAbierto, setBuscadorAbierto] = useState(!inicial && !aceptacion);
-  const [busqueda, setBusqueda] = useState("");
+  const [seleccion, setSeleccion] = useOrderDraftField("cliente.seleccion", inicial);
+  const [clienteIdElegido, setClienteIdElegido] = useOrderDraftField("cliente.id", aceptacion?.entrega.clienteId ?? inicial?.cliente.id ?? null);
+  const [ubicacionId, setUbicacionId] = useOrderDraftField("cliente.ubicacion", precarga?.ubicacionId ?? (inicial?.ubicaciones.length === 1 ? inicial.ubicaciones[0].id : ""));
+  const [buscadorAbierto, setBuscadorAbierto] = useOrderDraftField("cliente.buscador", !inicial && !aceptacion);
+  const [busqueda, setBusqueda] = useOrderDraftField("cliente.busqueda", "");
   const [resultados, setResultados] = useState<Resultados | null>(null);
-  const [pagina, setPagina] = useState(1);
+  const [pagina, setPagina] = useOrderDraftField("cliente.pagina", 1);
   const [cargando, setCargando] = useState(false);
   const [buscando, setBuscando] = useState(true);
   const [errorBusqueda, setErrorBusqueda] = useState("");
@@ -35,6 +36,7 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
   const [error, setError] = useState("");
   const carga = useRef(0);
   const consulta = useRef(0);
+  useEffect(() => () => { carga.current += 1; }, []);
   const id = useId();
   const botonCliente = useRef<HTMLButtonElement>(null);
   const enfocarCliente = useRef(false);
@@ -60,11 +62,8 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
   const pasoClienteValido = !cargando && Boolean((aceptacion && !ubicacionModificada) || (seleccion && ubicacionValida));
   useOrderStep(0, pasoClienteValido, cargando ? "Espera a que termine la carga del cliente." : !seleccion ? "Selecciona un cliente activo para continuar." : "Selecciona una ubicación comercial activa con nombre o dirección y coordenadas válidas para continuar.");
 
-  function limpiar() {
+  function cancelarSeleccion() {
     carga.current += 1;
-    setSeleccion(null);
-    setClienteIdElegido(null);
-    setUbicacionId("");
     setCargando(false);
     setError("");
   }
@@ -104,8 +103,8 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
   }
 
   async function elegir(id: string) {
-    limpiar();
-    const version = carga.current;
+    const version = ++carga.current;
+    setError("");
     setCargando(true);
     try {
       const respuesta = await cargarClientePedido(id);
@@ -189,7 +188,7 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
       </div>
     </div>
     {error ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
-    {cargando ? <div className="mt-3 text-sm" role="status">Cargando cliente, ubicaciones y saldo… <button type="button" onClick={limpiar} className="underline">Cancelar selección</button></div> : null}
+    {cargando ? <div className="mt-3 text-sm" role="status">Cargando cliente, ubicaciones y saldo… <button type="button" onClick={cancelarSeleccion} className="underline">Cancelar selección</button></div> : null}
     {seleccion ? <div className="mt-3 rounded-xl border border-border bg-muted/40 p-3">
       <fieldset className="min-w-0">
         <legend className="px-1 text-sm font-semibold">Ubicación de entrega</legend>
@@ -239,6 +238,7 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
       ubicacionModificada={ubicacionModificada}
       clienteId={!cargando ? seleccion?.cliente.id : undefined}
       ubicacionId={ubicacion?.id}
+      referenciaUbicacion={ubicacion}
       referenciasEntrega={aceptacion ? {
         clienteId: clienteIdElegido,
         ubicacionId: ubicacionModificada ? ubicacion?.id ?? null : aceptacion.entrega.ubicacionId,

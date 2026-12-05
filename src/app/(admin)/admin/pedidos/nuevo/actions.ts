@@ -334,15 +334,30 @@ export async function cargarPedidoParaAceptar(id: string) {
   };
 }
 
+export async function consultarRevisionPedidoAsistente(id: string) {
+  const db = await administradorComercial();
+  const { data, error } = await db.from("pedidos").select("estado,fecha_actualizacion")
+    .eq("id", z.uuid().parse(id)).single();
+  if (error || !data) throw new Error("No fue posible verificar la versión del pedido de origen.");
+  return { estado: String(data.estado), version: String(data.fecha_actualizacion) };
+}
+
 export async function confirmarPedidoRecibido(id: string, version: string, cambios: EdicionPedidoRecibido | null) {
   const pedidoId = z.uuid().safeParse(id);
   if (!pedidoId.success) return { ok: false as const, mensaje: "No fue posible identificar el pedido." };
   const destino = ROUTES.adminOrder(pedidoId.data);
   if (cambios === null) {
+    const revision = await consultarRevisionPedidoAsistente(pedidoId.data).catch(() => null);
+    if (!revision || revision.estado !== "recibido" || revision.version !== version) {
+      return { ok: false as const, mensaje: "El pedido cambió o no fue posible verificar su versión. Revisa el pedido oficial." };
+    }
     const datos = new FormData();
     datos.set("pedidoId", pedidoId.data);
     const respuesta = await aceptarPedidoAdmin({}, datos);
-    if (!respuesta.aceptado) return { ok: false as const, mensaje: respuesta.error ?? "No fue posible aceptar el pedido." };
+    if (!respuesta.aceptado) {
+      if (!respuesta.error || respuesta.error === "No fue posible aceptar el pedido.") throw new Error("RESULTADO_ACEPTACION_INCIERTO");
+      return { ok: false as const, mensaje: respuesta.error };
+    }
     revalidatePath("/admin/pedidos/entregas/[fecha]", "page");
     revalidatePath("/mi-cuenta/pedidos");
     revalidatePath(`/mi-cuenta/pedidos/${pedidoId.data}`);
@@ -364,6 +379,9 @@ export async function confirmarPedidoRecibido(id: string, version: string, cambi
     p_pedido_id: pedidoId.data, p_version: version, p_pedido: parametros.data,
   });
   if (error) {
+    if (!error.code || ["PGRST000", "PGRST001", "PGRST002", "PGRST003", "57014"].includes(error.code)) {
+      throw new Error("RESULTADO_ACEPTACION_INCIERTO");
+    }
     const mensajes: Record<string, string> = {
       PGRST202: "El guardado de cambios requiere aplicar primero guardar_y_aceptar_pedido_recibido.sql.",
       PEDIDO_MODIFICADO: "El pedido cambió desde que lo abriste. Vuelve a Pedidos y revisa su estado.",
@@ -391,4 +409,23 @@ export async function confirmarPedidoRecibido(id: string, version: string, cambi
   revalidatePath("/mi-cuenta/pedidos");
   revalidatePath(`/mi-cuenta/pedidos/${pedidoId.data}`);
   return { ok: true as const, destino };
+}
+
+export async function comprobarIdentidadBorrador(identidad: string) {
+  const db = await administradorComercial();
+  const { data: { user }, error } = await db.auth.getUser();
+  if (error || user?.id !== identidad) throw new Error("SESION_BORRADOR_INVALIDA");
+}
+
+export async function confirmarBorradorAdmin(
+  identidad: string,
+  intento:
+    | { tipo: "crear"; parametros: CrearPedidoAdministrativoParametros }
+    | { tipo: "aceptar"; id: string; version: string; cambios: EdicionPedidoRecibido | null },
+) {
+  // La identidad esperada y la acción existente se comprueban en la misma solicitud.
+  await comprobarIdentidadBorrador(identidad);
+  return intento.tipo === "crear"
+    ? confirmarPedidoAdministrativo(intento.parametros)
+    : confirmarPedidoRecibido(intento.id, intento.version, intento.cambios);
 }

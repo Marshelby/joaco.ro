@@ -5,19 +5,17 @@ import { useRouter } from "next/navigation";
 
 import { aceptarPedidoAdmin } from "@/app/(admin)/admin/pedidos/actions";
 import { PendingButton } from "@/components/ui/pending-button";
-import { ActionLink } from "@/components/ui/action-link";
+import { AdminOrderLink } from "./order-draft-provider";
+import { actionLinkVariants } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
 
-export function OrderAcceptAction({ pedidoId, editable, replaceDetail = false }: { pedidoId: string; editable: boolean; replaceDetail?: boolean }) {
+export function OrderAcceptAction({ pedidoId, editable }: { pedidoId: string; editable: boolean }) {
   if (!editable) return <OrderAcceptForm pedidoId={pedidoId} />;
 
-  // La confirmación reemplaza esta entrada con el detalle interceptado.
-  // Desde una modal, conserva la página de origen como entrada anterior.
-  return (
-    <ActionLink href={`${ROUTES.adminOrders}/aceptar/${pedidoId}`} prefetch={false} replace={replaceDetail} className="w-full sm:w-auto">
-      Aceptar pedido
-    </ActionLink>
-  );
+  return <AdminOrderLink href={`${ROUTES.adminOrders}/aceptar/${pedidoId}`}
+    origen={{ tipo: "aceptar", id: pedidoId }} className={actionLinkVariants({ className: "w-full sm:w-auto" })}>
+    Aceptar pedido
+  </AdminOrderLink>;
 }
 
 function OrderAcceptForm({ pedidoId }: { pedidoId: string }) {

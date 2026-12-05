@@ -1,11 +1,12 @@
 "use client";
 
+import { useOrderDraft, useOrderDraftField, type IntentoPedido } from "./order-draft-storage";
+import { validarReferenciasPedido, type UbicacionBorrador } from "./order-draft-source";
 import { useOrderStep, useOrderWizard } from "@/components/admin/order-wizard";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { CalendarDays, Check, CreditCard, MapPin, UserRound } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { cargarFechasEntregaPedido, confirmarPedidoAdministrativo, confirmarPedidoRecibido, type cargarPedidoParaAceptar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
-import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, crearBorradorEntrega, type CrearPedidoAdministrativoParametros, type LineaPedidoBorrador, type PedidoBorrador, type PedidoPreciosBorrador, type PresentacionPedido } from "@/lib/admin/pedido-borrador";
+import { cargarFechasEntregaPedido, consultarRevisionPedidoAsistente, confirmarBorradorAdmin, type cargarPedidoParaAceptar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
+import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, crearBorradorEntrega, type LineaPedidoBorrador, type PedidoPreciosBorrador, type PresentacionPedido } from "@/lib/admin/pedido-borrador";
 import { PAYMENT_INTENT_LABELS, PAYMENT_INTENT_OPTIONS, formatearMetodosPagoPrevistos, normalizarMetodosPagoPrevistos, type MetodoPagoPrevisto } from "@/lib/payment-intent";
 import { formatFechaEntregaLarga } from "@/lib/delivery-date";
 import type { FechaEntregaDisponible } from "@/types/delivery";
@@ -19,8 +20,9 @@ import { ROUTES } from "@/config/routes";
 
 type Aceptacion = Awaited<ReturnType<typeof cargarPedidoParaAceptar>>["entrega"];
 
-export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombre, ubicacionResumen, aceptacion, modificado, edicion, despachoEditado = 0, resumenLineas, fechaInicial }: {
+export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombre, ubicacionResumen, aceptacion, modificado, edicion, despachoEditado = 0, resumenLineas, fechaInicial, referenciaUbicacion }: {
   fechaInicial?: string;
+  referenciaUbicacion?: UbicacionBorrador;
   aceptacion?: Aceptacion;
   modificado?: boolean;
   edicion?: Omit<EdicionPedidoRecibido, "fechaEntrega" | "metodosPagoPrevistos" | "costoEntrega" | "total"> | null;
@@ -32,29 +34,33 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
   clienteNombre?: string;
   ubicacionResumen?: string;
 }) {
+  const { identidad, intento, guardarIntento, iniciarOperacion, validarOrigen } = useOrderDraft();
   const [fechas, setFechas] = useState<FechaEntregaDisponible[]>([]);
-  const [fecha, setFecha] = useState(aceptacion?.fechaEntrega ?? fechaInicial ?? "");
-  const [editandoFecha, setEditandoFecha] = useState(!(aceptacion?.fechaEntrega ?? fechaInicial));
+  const [fecha, setFecha] = useOrderDraftField("entrega.fecha", aceptacion?.fechaEntrega ?? fechaInicial ?? "");
+  const [editandoFecha, setEditandoFecha] = useOrderDraftField("entrega.editandoFecha", !(aceptacion?.fechaEntrega ?? fechaInicial));
   const pagosTitulo = useRef<HTMLLegendElement>(null);
   const opcionesFecha = useRef<HTMLFieldSetElement>(null);
   const desplazarAPagos = useRef(false);
-  const [metodos, setMetodos] = useState<MetodoPagoPrevisto[]>(aceptacion?.metodosPagoPrevistos ?? []);
+  const [metodos, setMetodos] = useOrderDraftField<MetodoPagoPrevisto[]>("entrega.metodos", aceptacion?.metodosPagoPrevistos ?? []);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
   const version = useRef(0);
-  const { activo, pasosValidos, bloqueado, bloquear, completar, conservarOriginal } = useOrderWizard();
+  const { activo, pasosValidos, bloqueado, bloquear, completar, conservarOriginal, salir } = useOrderWizard();
   const enEntrega = activo === 3;
   const contextoPrecios = JSON.stringify(precios);
   const consultarFechas = !aceptacion || activo === 3 || (activo === 4 && Boolean(modificado || fecha !== aceptacion.fechaEntrega));
-  const router = useRouter();
   const [enviando, iniciarEnvio] = useTransition();
   const bloqueoEnvio = useRef(false);
-  const intentoConfirmacion = useRef<CrearPedidoAdministrativoParametros | null>(null);
+  const intentoConfirmacion = useRef(intento);
+  const [intentoVisible, setIntentoVisible] = useState(intento);
   const [errorConfirmacion, setErrorConfirmacion] = useState("");
-  const [destinoCreado, setDestinoCreado] = useState("");
-  const contenidoIntento = useRef("");
-  const [pedidoEnviado, setPedidoEnviado] = useState<PedidoBorrador | null>(null);
-  const [edicionEnviada, setEdicionEnviada] = useState<EdicionPedidoRecibido | null>(null);
+  const [revisarPedido, setRevisarPedido] = useState(false);
+
+  function actualizarIntento(valor: IntentoPedido | null) {
+    guardarIntento(valor);
+    intentoConfirmacion.current = valor;
+    setIntentoVisible(valor);
+  }
 
   const mismosMetodos = aceptacion && metodos.length === aceptacion.metodosPagoPrevistos.length
     && metodos.every((metodo) => aceptacion.metodosPagoPrevistos.includes(metodo));
@@ -123,7 +129,7 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
     : null;
   useOrderStep(3, aceptacion ? Boolean(edicionValida) : Boolean(borrador) && (!cargando || activo === 4), cargando ? "Espera a que se verifiquen las fechas disponibles." : error || (!(precios || edicion) ? "Completa los pasos anteriores con datos válidos." : !fecha || !fechasSeleccionables.some((item) => item.fecha === fecha) ? "Selecciona una fecha de entrega vigente." : "Selecciona al menos un método previsto de pago."));
   // Si una lectura posterior invalida la fecha, seguir mostrando lo enviado.
-  const resumen = bloqueado ? pedidoEnviado ?? borrador : borrador;
+  const resumen = intentoVisible?.tipo === "crear" ? intentoVisible.parametros.p_pedido : borrador;
   const elegida = fechasSeleccionables.find((item) => item.fecha === resumen?.fechaEntrega);
 
   const fechaSeleccionada = fechasSeleccionables.find((item) => item.fecha === fecha);
@@ -157,74 +163,85 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
   }
 
   function confirmar() {
-    if (aceptacion) {
-      if (bloqueado || bloqueoEnvio.current || activo !== 4 || (!original && (!pasosValidos || !edicionValida || !importesValidos))) return;
-      bloqueoEnvio.current = true;
-      setErrorConfirmacion("");
-      setEdicionEnviada(original ? null : edicionValida);
-      bloquear(true);
-      iniciarEnvio(async () => {
-        try {
-          const respuesta = await confirmarPedidoRecibido(aceptacion.pedidoId, aceptacion.version, original ? null : edicionValida);
-          if (!respuesta.ok) {
-            setErrorConfirmacion(respuesta.mensaje);
-            bloquear(false);
-            return;
-          }
-          completar(respuesta.destino);
-          router.replace(respuesta.destino);
-        } catch {
-          setErrorConfirmacion("No se pudo completar la comunicación. Revisa el estado del pedido antes de reintentar.");
-          bloquear(false);
-        } finally {
-          bloqueoEnvio.current = false;
-        }
-      });
-      return;
-    }
-    if (!CONFIRMACION_ADMINISTRATIVA_HABILITADA || bloqueoEnvio.current || destinoCreado) return;
-    // Un resultado incierto solo permite recuperar el documento original,
-    // aunque la fecha haya vencido o falle una actualización de lectura.
-    if (!bloqueado && (activo !== 4 || !pasosValidos || !borrador)) return;
-    if (bloqueado && !intentoConfirmacion.current) return;
-    // El ref bloquea incluso dos clics anteriores al siguiente render.
+    if (bloqueoEnvio.current || enviando) return;
+    const previo = intentoConfirmacion.current;
+    if (!aceptacion && !CONFIRMACION_ADMINISTRATIVA_HABILITADA) return;
+    if (!previo && (bloqueado || activo !== 4 || (aceptacion
+      ? !original && (!pasosValidos || !edicionValida || !importesValidos)
+      : !pasosValidos || !borrador))) return;
+
     bloqueoEnvio.current = true;
     bloquear(true);
     setErrorConfirmacion("");
     iniciarEnvio(async () => {
+      let finalizar: (() => void) | undefined;
       try {
-        const contenido = JSON.stringify(borrador);
-        if (!bloqueado && contenidoIntento.current !== contenido) intentoConfirmacion.current = null;
-        if (!intentoConfirmacion.current && borrador) {
-          contenidoIntento.current = contenido;
-          intentoConfirmacion.current = {
-            p_clave_idempotencia: crypto.randomUUID(),
-            p_pedido: borrador,
-          };
-          setPedidoEnviado(borrador);
+        finalizar = iniciarOperacion();
+        let envio = previo;
+        if (!envio) {
+          if (aceptacion) {
+            if (!original && edicionValida) {
+              const entregaModificada = edicionValida.clienteId !== aceptacion.clienteId || edicionValida.ubicacionId !== aceptacion.ubicacionId;
+              await validarReferenciasPedido({
+                clienteId: entregaModificada ? edicionValida.clienteId : null,
+                ubicacionId: entregaModificada ? edicionValida.ubicacionId : null,
+                referenciaUbicacion,
+                pedidoRecibidoId: aceptacion.pedidoId,
+                fecha: mismaFecha ? null : edicionValida.fechaEntrega,
+                lineas: edicionValida.lineas.flatMap((linea) => !linea.itemId && "precioReferencia" in linea
+                  ? [{ ...lineas.find((item) => item.presentacion.presentacionId === linea.presentacionId)?.presentacion,
+                    productoId: linea.productoId, presentacionId: linea.presentacionId, precioReferencia: linea.precioReferencia }] : []),
+              });
+            }
+            envio = { tipo: "aceptar", id: aceptacion.pedidoId, version: aceptacion.version, cambios: original ? null : edicionValida };
+          } else if (borrador) {
+            await validarReferenciasPedido({ ...borrador, referenciaUbicacion, fecha: borrador.fechaEntrega,
+              lineas: lineas.map((linea) => ({ ...linea.presentacion, precioReferencia: linea.precioReferencia })) });
+            envio = { tipo: "crear", parametros: { p_clave_idempotencia: crypto.randomUUID(), p_pedido: borrador } };
+          }
+          if (!envio) throw new Error("Revisa los datos del pedido antes de confirmar.");
+          await validarOrigen();
+          actualizarIntento(envio);
         }
-        const intento = intentoConfirmacion.current;
-        if (!intento) throw new Error("INTENTO_REQUERIDO");
-        const respuesta = await confirmarPedidoAdministrativo(intento);
+
+        if (envio.tipo === "aceptar" && previo) {
+          await validarOrigen(true);
+          const revision = await consultarRevisionPedidoAsistente(envio.id);
+          if (revision.estado !== "recibido" || revision.version !== envio.version) {
+            // Un pedido que ya cambió no se reenvía con una versión nueva.
+            if (revision.estado !== "recibido" || envio.cambios !== null) {
+              actualizarIntento(null);
+              bloquear(false);
+            }
+            setRevisarPedido(true);
+            setErrorConfirmacion("El pedido oficial cambió. Revisa su detalle para comprobar el resultado de la confirmación anterior. El borrador sigue disponible.");
+            return;
+          }
+        }
+
+        const respuesta = await confirmarBorradorAdmin(identidad, envio);
         if (!respuesta.ok) {
           setErrorConfirmacion(respuesta.mensaje);
-          if (respuesta.resultadoIncierto === false) bloquear(false);
+          if (envio.tipo === "aceptar" || ("resultadoIncierto" in respuesta && respuesta.resultadoIncierto === false)) {
+            actualizarIntento(null);
+            bloquear(false);
+          }
           return;
         }
-        setDestinoCreado(respuesta.destino);
-        intentoConfirmacion.current = null;
         completar(respuesta.destino);
-        router.replace(respuesta.destino);
-      } catch {
+      } catch (motivo) {
         if (!intentoConfirmacion.current) bloquear(false);
-        setErrorConfirmacion("No se pudo completar la comunicación. Tu borrador se conserva; reintenta sin modificarlo para recuperar el mismo pedido si ya se creó.");
+        setErrorConfirmacion(intentoConfirmacion.current
+          ? "No fue posible recuperar el resultado. Reintenta con el intento guardado."
+          : motivo instanceof Error ? motivo.message : "No fue posible confirmar el pedido. El borrador se conserva.");
       } finally {
         bloqueoEnvio.current = false;
+        finalizar?.();
       }
     });
   }
 
-  const resumenEditado = (bloqueado && edicionEnviada) || edicionValida;
+  const resumenEditado = (intentoVisible?.tipo === "aceptar" && intentoVisible.cambios) || edicionValida;
   const lineasResumen = original?.lineas ?? (aceptacion ? (resumenEditado ? resumenLineas : undefined) : resumen?.lineas.map((linea) => ({
     ...linea,
     id: linea.presentacionId,
@@ -360,14 +377,14 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
           </div>
         </div>
       </div> : <p role="status" className="mt-4 text-sm">Completa las etapas anteriores, selecciona una fecha vigente y al menos un método previsto para ver el resumen.</p>}
-      <p id="confirmacion-pendiente" className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">{aceptacion && bloqueado ? "Guardando la confirmación del pedido." : bloqueado ? "Conservamos el intento original. Reintenta para recuperar su resultado antes de editar o iniciar otro pedido." : "Revisa el resumen antes de confirmar. El pedido se guardará con estos totales; los métodos previstos no registran pagos."}</p>
+      <p id="confirmacion-pendiente" className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">{bloqueado ? "Conservamos el intento original. Reintenta para recuperar su resultado antes de editar o iniciar otro pedido." : "Revisa el resumen antes de confirmar. El pedido se guardará con estos totales; los métodos previstos no registran pagos."}</p>
       {enviando ? <p role="status" className="mt-3 text-sm">Confirmando pedido…</p> : null}
       {edicionValida && !importesValidos ? <p role="alert" className="mt-3 text-sm text-destructive">Revisa los importes. El total debe estar dentro del rango admitido y el descuento no puede superar el subtotal más despacho.</p> : null}
       {errorConfirmacion ? <p role="alert" className="mt-3 text-sm text-destructive">{errorConfirmacion}</p> : null}
-      {destinoCreado ? <p role="status" className="mt-3 text-sm">Pedido creado. <a href={destinoCreado} className="underline">Ir al detalle del pedido</a></p> : null}
       <div className="mt-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3">
-        <button type="button" disabled={aceptacion ? bloqueado || (!original && (!edicionValida || !importesValidos || !pasosValidos || activo !== 4)) : !CONFIRMACION_ADMINISTRATIVA_HABILITADA || (!bloqueado && (!borrador || !pasosValidos || activo !== 4)) || enviando || Boolean(destinoCreado)} aria-busy={enviando} aria-describedby="confirmacion-pendiente" onClick={confirmar} className={buttonVariants({ size: "lg", className: "w-full font-semibold enabled:shadow-sm enabled:hover:shadow-md motion-safe:transition-[background-color,border-color,color,opacity,transform,box-shadow] motion-safe:duration-200 motion-reduce:transition-none sm:w-auto" })}><Check aria-hidden="true" />{enviando ? "Confirmando…" : bloqueado ? "Reintentar confirmación" : "Confirmar pedido"}</button>
-        {!bloqueado ? <ActionLink href={ROUTES.adminOrders} variant="quiet">Volver a pedidos</ActionLink> : null}
+        <button type="button" disabled={enviando || (bloqueado && !intentoVisible) || (!aceptacion && !CONFIRMACION_ADMINISTRATIVA_HABILITADA) || (!bloqueado && (activo !== 4 || (aceptacion ? !original && (!edicionValida || !importesValidos || !pasosValidos) : !borrador || !pasosValidos)))} aria-busy={enviando} aria-describedby="confirmacion-pendiente" onClick={confirmar} className={buttonVariants({ size: "lg", className: "w-full font-semibold enabled:shadow-sm enabled:hover:shadow-md motion-safe:transition-[background-color,border-color,color,opacity,transform,box-shadow] motion-safe:duration-200 motion-reduce:transition-none sm:w-auto" })}><Check aria-hidden="true" />{enviando ? "Confirmando…" : bloqueado ? "Reintentar confirmación" : "Confirmar pedido"}</button>
+        {revisarPedido && aceptacion ? <ActionLink href={ROUTES.adminOrder(aceptacion.pedidoId)} variant="quiet" onClick={salir}>Revisar pedido oficial</ActionLink> : null}
+        {!bloqueado ? <ActionLink href={ROUTES.adminOrders} variant="quiet" onClick={salir}>Volver a pedidos</ActionLink> : null}
       </div>
     </section>
   </>;

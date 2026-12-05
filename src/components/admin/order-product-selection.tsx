@@ -1,13 +1,15 @@
 "use client";
 
+import type { UbicacionBorrador } from "./order-draft-source";
+import { useOrderDraft, useOrderDraftField } from "./order-draft-storage";
 import { useOrderStep, useOrderWizard } from "@/components/admin/order-wizard";
-import { OrderQuantityInput } from "@/components/admin/order-quantity-input";
+import { normalizarCantidadAsistente, OrderQuantityInput } from "@/components/admin/order-quantity-input";
 import { OrderDeliverySelection } from "@/components/admin/order-delivery-selection";
 import { Trash2 } from "lucide-react";
 import { CatalogImage } from "@/components/media/catalog-image";
 import { useEffect, useRef, useState } from "react";
 import { cargarCatalogoPedido, type cargarPedidoParaAceptar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
-import { adjustCartQuantity, formatCartQuantity, getCartQuantityInputStep, getCartQuantityMaximum, getCartQuantityMinimum, isFractionalKgItem, isValidCartQuantity } from "@/lib/cart-quantity";
+import { adjustCartQuantity, formatCartQuantity, getCartQuantityMinimum, isFractionalKgItem, isValidCartQuantity } from "@/lib/cart-quantity";
 import { cotizarDespacho } from "@/lib/delivery-pricing";
 import { formatCLP } from "@/lib/formatters";
 import { buttonVariants } from "@/components/ui/button";
@@ -29,7 +31,7 @@ function MiniaturaProducto({ ruta }: { ruta?: string }) {
 type Aceptacion = Awaited<ReturnType<typeof cargarPedidoParaAceptar>>;
 type Precarga = Pick<Aceptacion, "inicial" | "ubicacionId" | "lineas"> & { catalogo: Presentacion[] | null };
 
-export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, ubicacionResumen, inicial, aceptacion, ubicacionModificada, referenciasEntrega, ubicacionValida, fechaSolicitada }: {
+export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicacion, clienteNombre, ubicacionResumen, inicial, aceptacion, ubicacionModificada, referenciasEntrega, ubicacionValida, fechaSolicitada }: {
   fechaSolicitada?: string;
   inicial?: Precarga | null;
   aceptacion?: Aceptacion;
@@ -38,21 +40,23 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
   ubicacionValida?: boolean;
   clienteId?: string;
   ubicacionId?: string;
+  referenciaUbicacion?: UbicacionBorrador;
   clienteNombre?: string;
   ubicacionResumen?: string;
 }) {
-  const [catalogo, setCatalogo] = useState<{ clave: string; items: Presentacion[] } | null>(inicial?.catalogo ? { clave: inicial.inicial?.cliente.id && inicial.ubicacionId ? `${inicial.inicial.cliente.id}:${inicial.ubicacionId}` : "", items: inicial.catalogo } : null);
-  const [lineas, setLineas] = useState<Linea[]>(() => (inicial?.lineas ?? []).map((linea) => {
+  const { restaurado } = useOrderDraft();
+  const [catalogo, setCatalogo] = useState<{ clave: string; items: Presentacion[] } | null>(!restaurado && inicial?.catalogo ? { clave: inicial.inicial?.cliente.id && inicial.ubicacionId ? `${inicial.inicial.cliente.id}:${inicial.ubicacionId}` : "", items: inicial.catalogo } : null);
+  const [lineas, setLineas] = useOrderDraftField<Linea[]>("productos.lineas", () => (inicial?.lineas ?? []).map((linea) => {
     const historica = aceptacion?.entrega.lineas.find((item) => item.id === linea.presentacion.presentacionId);
     return {
       ...linea,
       totalManual: Boolean(linea.motivoAjuste.trim() || (historica && historica.totalFinal !== historica.totalOriginal)),
     };
   }));
-  const [busqueda, setBusqueda] = useState("");
-  const [productoId, setProductoId] = useState("");
-  const [presentacionId, setPresentacionId] = useState("");
-  const [cantidad, setCantidad] = useState("");
+  const [busqueda, setBusqueda] = useOrderDraftField("productos.busqueda", "");
+  const [productoId, setProductoId] = useOrderDraftField("productos.productoId", "");
+  const [presentacionId, setPresentacionId] = useOrderDraftField("productos.presentacionId", "");
+  const [cantidad, setCantidad] = useOrderDraftField("productos.cantidad", "");
   const [resultadoAgregar, setResultadoAgregar] = useState<{ tipo: "exito" | "error"; mensaje: string } | null>(null);
   const incorporando = useRef(false);
   const buscador = useRef<HTMLInputElement>(null);
@@ -61,10 +65,12 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
   const clave = clienteId && ubicacionId ? `${clienteId}:${ubicacionId}` : "";
 
   const { activo } = useOrderWizard();
-  const cargarCatalogo = !aceptacion || activo === 1 || activo === 2;
+  const incluyeNuevas = aceptacion && lineas.some((linea) =>
+    !aceptacion.entrega.lineas.some((item) => item.id === linea.presentacion.presentacionId));
+  const cargarCatalogo = !aceptacion || activo === 1 || activo === 2 || Boolean(incluyeNuevas);
   const catalogoLeido = useRef<{ clave: string; intento: number } | null>(null);
-  const precarga = useRef(Boolean(inicial?.catalogo));
-  const ajustarReferenciasSolicitadas = useRef(Boolean(fechaSolicitada));
+  const precarga = useRef(!restaurado && Boolean(inicial?.catalogo));
+  const ajustarReferenciasSolicitadas = useRef(!restaurado && Boolean(fechaSolicitada));
   const claveInicial = inicial?.inicial?.cliente.id && inicial.ubicacionId ? `${inicial.inicial?.cliente.id}:${inicial.ubicacionId}` : "";
 
   useEffect(() => { incorporando.current = false; }, [lineas]);
@@ -101,7 +107,7 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
       if (vigente) { setCatalogo(null); setError("No fue posible cargar el catálogo vigente. Intenta nuevamente."); }
     });
     return () => { vigente = false; };
-  }, [clienteId, ubicacionId, intento, inicial, clave, claveInicial, aceptacion, cargarCatalogo]);
+  }, [clienteId, ubicacionId, intento, inicial, clave, claveInicial, aceptacion, cargarCatalogo, setLineas]);
 
   const listo = Boolean((clave || aceptacion) && catalogo?.clave === clave);
   const items = listo ? catalogo!.items : [];
@@ -109,10 +115,12 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
     .filter((item) => normalizar(item.nombre).includes(normalizar(busqueda.trim())));
   const presentaciones = items.filter((item) => item.productoId === productoId);
   const elegida = presentaciones.find((item) => item.presentacionId === presentacionId);
+  const cantidadNueva = normalizarCantidadAsistente(cantidad);
   const resueltas = lineas.map((linea) => {
+    const cantidadNormalizada = normalizarCantidadAsistente(linea.cantidad);
     const historica = aceptacion?.entrega.lineas.find((item) => item.id === linea.presentacion.presentacionId);
     const actual = historica ? linea.presentacion : items.find((item) => item.presentacionId === linea.presentacion.presentacionId && item.productoId === linea.presentacion.productoId);
-    const mismaCantidad = historica && linea.cantidad.trim() !== "" && Number(linea.cantidad) === historica.cantidad;
+    const mismaCantidad = historica && cantidadNormalizada.trim() !== "" && Number(cantidadNormalizada) === historica.cantidad;
     const conservada = mismaCantidad && /^\d+$/.test(linea.totalFinal) && Number(linea.totalFinal) === historica.totalFinal
       && linea.motivoAjuste.trim() === (historica.motivoAjuste ?? "").trim();
     const formatoCantidad = historica ? {
@@ -123,8 +131,11 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
     const itemCantidad = actual && formatoCantidad ? { ...actual, ...formatoCantidad } : undefined;
     // Las líneas recibidas intactas conservan la referencia histórica, incluida su auditoría.
     const totalOriginal = conservada ? historica.totalOriginal
-      : itemCantidad ? totalLineaPedido(itemCantidad, linea.cantidad, itemCantidad.precioFinalReferencia) : null;
-    return { ...linea, actual, historica, conservada, totalOriginal, itemCantidad };
+      : itemCantidad ? totalLineaPedido(itemCantidad, cantidadNormalizada, itemCantidad.precioFinalReferencia) : null;
+    const referenciaDesactualizada = Boolean(!historica && actual
+      && (linea.precioReferencia !== actual.precioFinalReferencia || linea.presentacion.unidad !== actual.unidad
+        || linea.presentacion.cantidadPresentacion !== actual.cantidadPresentacion));
+    return { ...linea, actual, historica, conservada, totalOriginal, itemCantidad, cantidadNormalizada, referenciaDesactualizada };
   });
   const valida = (linea: typeof resueltas[number]) => linea.totalOriginal !== null;
   const validas = (aceptacion ? ubicacionValida : listo) && resueltas.length > 0
@@ -133,24 +144,26 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
   const duplicada = lineas.some((linea) => linea.presentacion.presentacionId === presentacionId
     || aceptacion?.entrega.lineas.some((item) => item.id === linea.presentacion.presentacionId && item.presentacionId === presentacionId));
   const puedeAgregar = listo && elegida && !duplicada && lineas.length < 100
-    && totalLineaPedido(elegida, cantidad, elegida.precioFinalReferencia) !== null;
+    && totalLineaPedido(elegida, cantidadNueva, elegida.precioFinalReferencia) !== null;
 
   const totalesAplicados = resueltas.map((linea) => linea.actual ? leerPrecioPedido(linea.totalFinal) : null);
   const sumaAplicada = totalesAplicados.reduce<number>((total, importe) => total + (importe ?? 0), 0);
   const subtotalAplicado = validas && totalesAplicados.every((total) => total !== null)
     && sumaAplicada <= IMPORTE_MAXIMO_PEDIDO ? sumaAplicada : null;
-  const borrador = !aceptacion && validas ? crearBorradorPrecios(clienteId!, ubicacionId!, lineas, items) : null;
+  const borrador = !aceptacion && validas && resueltas.every((linea) => !linea.referenciaDesactualizada)
+    ? crearBorradorPrecios(clienteId!, ubicacionId!, resueltas.map((linea) => ({ ...linea, cantidad: linea.cantidadNormalizada })), items)
+    : null;
 
   const lineasEditadas = aceptacion ? resueltas.map((linea): EdicionPedidoRecibido["lineas"][number] | null => {
     if (linea.historica && linea.conservada) return { itemId: linea.historica.id };
     const ajuste = leerAjusteTotalLinea(linea, linea.totalOriginal);
     if (!ajuste || ajuste.totalOriginal > IMPORTE_MAXIMO_PEDIDO || !linea.actual || linea.historica?.protegida
-      || linea.precioReferencia !== linea.actual.precioFinalReferencia) return null;
+      || linea.referenciaDesactualizada || linea.precioReferencia !== linea.actual.precioFinalReferencia) return null;
     return {
       itemId: linea.historica?.id ?? null,
       productoId: linea.historica ? linea.historica.productoId : linea.actual.productoId,
       presentacionId: linea.historica ? linea.historica.presentacionId : linea.actual.presentacionId,
-      cantidad: Number(linea.cantidad), precioReferencia: linea.precioReferencia, ...ajuste,
+      cantidad: Number(linea.cantidadNormalizada), precioReferencia: linea.precioReferencia, ...ajuste,
     };
   }) : [];
   const lineasModificadas = aceptacion && (resueltas.length !== aceptacion.lineas.length || resueltas.some((linea) => !linea.conservada));
@@ -175,7 +188,7 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
     incorporando.current = true;
     setLineas((previas) => previas.some((linea) => linea.presentacion.presentacionId === elegida.presentacionId)
       ? previas
-      : [...previas, { presentacion: elegida, cantidad, precioReferencia: elegida.precioFinalReferencia, totalFinal: String(totalLineaPedido(elegida, cantidad, elegida.precioFinalReferencia)), motivoAjuste: "", totalManual: false }]);
+      : [...previas, { presentacion: elegida, cantidad, precioReferencia: elegida.precioFinalReferencia, totalFinal: String(totalLineaPedido(elegida, cantidadNueva, elegida.precioFinalReferencia)), motivoAjuste: "", totalManual: false }]);
     setResultadoAgregar({ tipo: "exito", mensaje: `Producto agregado correctamente: ${elegida.nombre} · ${elegida.presentacionNombre}.` });
     setProductoId("");
     setPresentacionId("");
@@ -243,14 +256,14 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
       {elegida ? <>
         <p className="text-sm">Precio de venta vigente: {formatCLP(elegida.precioFinalReferencia)}. {isFractionalKgItem(elegida) ? "De 0,1 a 10 kg, con hasta tres decimales." : "Cantidad entera de presentaciones."}</p>
         <div className="flex flex-wrap items-end gap-2">
-          <button type="button" className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Disminuir cantidad de ${elegida.nombre}`} disabled={!isValidCartQuantity(elegida, adjustCartQuantity(elegida, Number(cantidad), -1))} onClick={() => setCantidad(String(adjustCartQuantity(elegida, Number(cantidad), -1)))}>−</button>
-          <label className="block text-sm font-medium">Cantidad {isFractionalKgItem(elegida) ? "(kg)" : "(presentaciones)"}<input type="number" inputMode={isFractionalKgItem(elegida) ? "decimal" : "numeric"} className={`${campo} max-w-32 ${isFractionalKgItem(elegida) ? "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" : ""}`} min={getCartQuantityMinimum(elegida)} max={getCartQuantityMaximum(elegida)} step={getCartQuantityInputStep(elegida)} value={cantidad} onChange={(event) => setCantidad(event.target.value)} /></label>
-          <button type="button" className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Aumentar cantidad de ${elegida.nombre}`} disabled={!isValidCartQuantity(elegida, adjustCartQuantity(elegida, Number(cantidad), 1))} onClick={() => setCantidad(String(adjustCartQuantity(elegida, Number(cantidad), 1)))}>+</button>
-          <span className="pb-3 text-sm" aria-live="polite">{isValidCartQuantity(elegida, Number(cantidad)) ? formatCartQuantity(elegida, Number(cantidad)) : "Cantidad pendiente"}</span>
+          <button type="button" className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Disminuir cantidad de ${elegida.nombre}`} disabled={!isValidCartQuantity(elegida, adjustCartQuantity(elegida, Number(cantidadNueva), -1))} onClick={() => setCantidad(String(adjustCartQuantity(elegida, Number(cantidadNueva), -1)))}>−</button>
+          <label className="block text-sm font-medium">Cantidad {isFractionalKgItem(elegida) ? "(kg)" : "(presentaciones)"}<input type="text" inputMode={isFractionalKgItem(elegida) ? "decimal" : "numeric"} className={`${campo} max-w-32 ${isFractionalKgItem(elegida) ? "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" : ""}`} value={cantidad} onChange={(event) => setCantidad(event.target.value)} /></label>
+          <button type="button" className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Aumentar cantidad de ${elegida.nombre}`} disabled={!isValidCartQuantity(elegida, adjustCartQuantity(elegida, Number(cantidadNueva), 1))} onClick={() => setCantidad(String(adjustCartQuantity(elegida, Number(cantidadNueva), 1)))}>+</button>
+          <span className="pb-3 text-sm" aria-live="polite">{isValidCartQuantity(elegida, Number(cantidadNueva)) ? formatCartQuantity(elegida, Number(cantidadNueva)) : "Cantidad pendiente"}</span>
         </div>
-        <p className="text-sm" aria-live="polite">Subtotal: {totalLineaPedido(elegida, cantidad, elegida.precioFinalReferencia) !== null ? formatCLP(totalLineaPedido(elegida, cantidad, elegida.precioFinalReferencia)!) : "Pendiente"}</p>
-        {!isValidCartQuantity(elegida, Number(cantidad)) ? <p role="alert" className="text-sm text-destructive">Ingresa una cantidad válida para esta presentación.</p> : null}
-        {isValidCartQuantity(elegida, Number(cantidad)) && totalLineaPedido(elegida, cantidad, elegida.precioFinalReferencia) === null ? <p role="alert" className="text-sm text-destructive">No se puede agregar la línea: el importe está fuera de rango. Revisa la cantidad; tu selección se conserva.</p> : null}
+        <p className="text-sm" aria-live="polite">Subtotal: {totalLineaPedido(elegida, cantidadNueva, elegida.precioFinalReferencia) !== null ? formatCLP(totalLineaPedido(elegida, cantidadNueva, elegida.precioFinalReferencia)!) : "Pendiente"}</p>
+        {!isValidCartQuantity(elegida, Number(cantidadNueva)) ? <p role="alert" className="text-sm text-destructive">Ingresa una cantidad válida para esta presentación.</p> : null}
+        {isValidCartQuantity(elegida, Number(cantidadNueva)) && totalLineaPedido(elegida, cantidadNueva, elegida.precioFinalReferencia) === null ? <p role="alert" className="text-sm text-destructive">No se puede agregar la línea: el importe está fuera de rango. Revisa la cantidad; tu selección se conserva.</p> : null}
       </> : null}
       {duplicada ? <p role="status" className="text-sm">Esta presentación ya está agregada. Modifica su cantidad en la línea existente.</p> : null}
       {elegida ? <button type="button" className={buttonVariants({ variant: "secondary" })} disabled={!puedeAgregar} onClick={agregarLinea}>Agregar producto</button> : null}
@@ -287,16 +300,16 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
               </div>
               <div className="ml-auto flex shrink-0 items-start gap-1">
                 <div>
-                  <OrderQuantityInput item={cantidadItem} compact
+                  <OrderQuantityInput item={cantidadItem} compact conservarEntrada
                     label={`Cantidad de ${item.nombre} en ${fraccionable ? "kg" : "presentaciones"}`}
                     disabled={(!listo && !linea.historica) || linea.historica?.protegida}
                     className="h-8 w-14 rounded-md border border-border bg-background px-1 text-center text-sm tabular-nums"
                     value={linea.cantidad} onValueChange={(valor) => {
                       setLineas((previas) => previas.map((previa) => {
                         if (previa.presentacion.presentacionId !== id || valor === previa.cantidad) return previa;
-                        const referencia = totalLineaPedido(cantidadItem, valor, item.precioFinalReferencia);
+                        const referencia = totalLineaPedido(linea.referenciaDesactualizada ? previa.presentacion : cantidadItem, normalizarCantidadAsistente(valor), previa.precioReferencia);
                         return {
-                          ...previa, cantidad: valor, precioReferencia: item.precioFinalReferencia,
+                          ...previa, cantidad: valor,
                           totalFinal: previa.totalManual ? previa.totalFinal : String(referencia ?? ""),
                         };
                       }));
@@ -321,10 +334,19 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
                 : linea.historica && linea.precioReferencia === 0 ? <p>La referencia histórica de esta línea es cero.</p> : null}
               <label className="mt-2 block font-medium">Precio total final (CLP)<input type="text" inputMode="numeric" className={campoPrecio} value={linea.totalFinal} onChange={(event) => {
                 const valor = event.target.value;
-                setLineas((previas) => previas.map((previa) => previa.presentacion.presentacionId === id ? { ...previa, precioReferencia: linea.actual!.precioFinalReferencia, totalFinal: valor, totalManual: true } : previa));
+                setLineas((previas) => previas.map((previa) => previa.presentacion.presentacionId === id ? { ...previa, totalFinal: valor, totalManual: true } : previa));
               }} /></label>
-              {aceptacion && !linea.historica && linea.actual && linea.precioReferencia !== linea.actual.precioFinalReferencia
-                ? <p role="alert" className="mt-2 text-destructive">El precio vigente cambió. Restaura el total de referencia o revisa el ajuste.</p> : null}
+              {linea.referenciaDesactualizada && linea.actual ? <div className="mt-2 space-y-1">
+                <p role="alert" className="text-destructive">Cambió el precio o la presentación de referencia. Referencia guardada: {formatCLP(linea.precioReferencia)}.</p>
+                <button type="button" className="text-primary underline underline-offset-2" onClick={() => {
+                  const actual = linea.actual;
+                  if (!actual) return;
+                  setLineas((previas) => previas.map((previa) => previa.presentacion.presentacionId !== id ? previa : {
+                    ...previa, presentacion: actual, precioReferencia: actual.precioFinalReferencia,
+                    totalFinal: previa.totalManual ? previa.totalFinal : String(totalLineaPedido(actual, linea.cantidadNormalizada, actual.precioFinalReferencia) ?? ""),
+                  }));
+                }}>Actualizar referencia y conservar ajuste</button>
+              </div> : null}
               {precio === null ? <p role="alert" className="mt-2 text-destructive">Ingresa un precio en CLP enteros, mayor o igual a cero y dentro del rango seguro.</p> : null}
               <p className="mt-2">Diferencia de total: {precio === null || original === null ? "Pendiente" : `${precio > original ? "+" : ""}${formatCLP(precio - original)}`}</p>
               {ajustada ? <label className="mt-2 block font-medium">Motivo del ajuste (obligatorio)<textarea maxLength={1000} required className={campoPrecio} value={linea.motivoAjuste} onChange={(event) => {
@@ -335,8 +357,8 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
                 const item = linea.itemCantidad;
                 if (!item) return;
                 setLineas((previas) => previas.map((previa) => previa.presentacion.presentacionId === id ? {
-                  ...previa, precioReferencia: item.precioFinalReferencia,
-                  totalFinal: String(totalLineaPedido(item, previa.cantidad, item.precioFinalReferencia) ?? ""),
+                  ...previa, ...(linea.historica ? {} : { presentacion: item }), precioReferencia: item.precioFinalReferencia,
+                  totalFinal: String(totalLineaPedido(item, linea.cantidadNormalizada, item.precioFinalReferencia) ?? ""),
                   motivoAjuste: "", totalManual: false,
                 } : previa));
               }}>Restaurar total original</button>
@@ -356,6 +378,7 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
       </div>
     </section>
     <OrderDeliverySelection
+      referenciaUbicacion={referenciaUbicacion}
       fechaInicial={fechaSolicitada}
       aceptacion={aceptacion?.entrega}
       modificado={ubicacionModificada || lineasModificadas}
@@ -364,7 +387,7 @@ export function OrderProductSelection({ clienteId, ubicacionId, clienteNombre, u
       resumenLineas={aceptacion ? resueltas.map((linea) => ({
         id: linea.presentacion.presentacionId,
         presentacion: linea.presentacion,
-        cantidad: Number(linea.cantidad),
+        cantidad: Number(linea.cantidadNormalizada),
         totalOriginal: linea.totalOriginal ?? 0,
         totalFinal: Number(linea.totalFinal),
         motivoAjuste: linea.motivoAjuste.trim() || null,

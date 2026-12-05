@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useOrderDraft, useOrderDraftField } from "./order-draft-storage";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
 import { buttonVariants } from "@/components/ui/button";
@@ -21,6 +22,7 @@ const WizardContext = createContext<{
   bloquear: (valor: boolean) => void;
   completar: (destino: string) => void;
   conservarOriginal: (valor: boolean) => void;
+  salir: () => void;
 } | null>(null);
 
 export function useOrderWizard() {
@@ -34,18 +36,37 @@ export function useOrderStep(paso: number, valido: boolean, motivo: string) {
   useEffect(() => { registrar(paso, valido, motivo); }, [registrar, paso, valido, motivo]);
 }
 
-export function OrderWizard({ children, pasoInicial = 0, alBloquear }: { children: ReactNode; pasoInicial?: 0 | 1 | 2 | 4; alBloquear?: (valor: boolean) => void }) {
+type OpcionesWizard = {
+  children: ReactNode;
+  pasoInicial?: 0 | 1 | 2 | 4;
+  alCambiarPaso: (paso: number) => void;
+  alBloquear: (valor: boolean) => void;
+  alCompletar: (destino: string) => void;
+  alSalir: () => void;
+};
+
+export function OrderWizard({ pasoInicial = 0, ...opciones }: OpcionesWizard) {
+  const { reiniciarCampos } = useOrderDraft();
   const [version, reiniciar] = useState(0);
-  return <OrderWizardSteps key={version} pasoInicial={pasoInicial} alBloquear={alBloquear} descartar={() => reiniciar((actual) => actual + 1)}>{children}</OrderWizardSteps>;
+  return <OrderWizardSteps key={version} {...opciones} pasoInicial={pasoInicial} descartar={() => {
+    if (reiniciarCampos()) reiniciar((actual) => actual + 1);
+  }} />;
 }
 
-function OrderWizardSteps({ children, pasoInicial, descartar, alBloquear }: { children: ReactNode; pasoInicial: 0 | 1 | 2 | 4; descartar: () => void; alBloquear?: (valor: boolean) => void }) {
-  const [original, conservarOriginal] = useState(pasoInicial === 4);
-  const [activo, setActivo] = useState<number>(pasoInicial);
-  const [bloqueado, bloquear] = useState(false);
-  const [destino, completar] = useState("");
-  useEffect(() => { alBloquear?.(bloqueado && !destino); }, [alBloquear, bloqueado, destino]);
-  const [desbloqueado, setDesbloqueado] = useState<number>(pasoInicial);
+function OrderWizardSteps({ children, pasoInicial, descartar, alCambiarPaso, alBloquear, alCompletar, alSalir }: Omit<OpcionesWizard, "pasoInicial"> & {
+  pasoInicial: 0 | 1 | 2 | 4;
+  descartar: () => void;
+}) {
+  const { intento, restaurado } = useOrderDraft();
+  const [original, conservarOriginal] = useOrderDraftField("asistente.original", pasoInicial === 4);
+  const [activo, setActivo] = useOrderDraftField<number>("asistente.paso", pasoInicial);
+  const [desbloqueado, setDesbloqueado] = useOrderDraftField<number>("asistente.desbloqueado", pasoInicial);
+  const [bloqueado, setBloqueado] = useState(Boolean(intento));
+  const [mantenerPaso, setMantenerPaso] = useState(restaurado);
+  const bloquear = useCallback((valor: boolean) => {
+    setBloqueado(valor);
+    alBloquear(valor);
+  }, [alBloquear]);
   const [estados, setEstados] = useState<Estado[]>(Array.from({ length: 4 }, (_, indice) => ({ valido: indice < pasoInicial, motivo: "Completa los datos obligatorios de este paso." })));
   const cabecera = useRef<HTMLParagraphElement>(null);
   const registrar = useCallback((paso: number, valido: boolean, motivo: string) => {
@@ -55,20 +76,22 @@ function OrderWizardSteps({ children, pasoInicial, descartar, alBloquear }: { ch
   const limite = original ? 4 : Math.min(desbloqueado, primerInvalido === -1 ? 4 :
     pasoInicial === 4 && primerInvalido === 1 ? 2 : primerInvalido);
   // Precios permite editar cantidades; una entrada incompleta no debe desmontar sus controles.
-  const visible = bloqueado ? 4 : activo === 2 && primerInvalido === 1 ? activo : Math.min(activo, limite);
+  const visible = bloqueado ? 4 : mantenerPaso || (activo === 2 && primerInvalido === 1) ? activo : Math.min(activo, limite);
   const edicionProductos = visible === 1 || visible === 2;
   const pasoPendiente = visible < 4 && primerInvalido >= 0 && primerInvalido <= visible
     ? estados[primerInvalido] : null;
   useEffect(() => {
-    setActivo(visible);
+    if (!bloqueado) setActivo(visible);
+    alCambiarPaso(visible);
     cabecera.current?.focus();
-  }, [visible]);
+  }, [alCambiarPaso, bloqueado, setActivo, visible]);
   function ir(paso: number) {
-    if (!bloqueado && paso <= limite) setActivo(paso);
+    if (bloqueado || paso < 0 || paso > limite) return;
+    setMantenerPaso(false);
+    setActivo(paso);
   }
-  // Desmontar los pasos borra íntegramente su estado solo tras éxito verificado.
-  if (destino) return <p role="status">{pasoInicial === 4 ? "Pedido confirmado." : "Pedido creado."} <a href={destino} className="underline">Ir al detalle del pedido</a></p>;
-  return <WizardContext.Provider value={{ activo: visible, registrar, pasosValidos: primerInvalido === -1, bloqueado, bloquear, completar, conservarOriginal }}>
+  return <WizardContext.Provider value={{ activo: visible, registrar, pasosValidos: primerInvalido === -1, bloqueado,
+    bloquear, completar: alCompletar, conservarOriginal, salir: alSalir }}>
     <div className="min-w-0 space-y-5 break-words">
       <nav aria-label={pasoInicial === 4 ? "Pasos de aceptación del pedido" : "Pasos de creación del pedido"} className="min-w-0 rounded-xl border border-border bg-card p-2 sm:p-4">
         <ol className="grid grid-cols-5 gap-1 sm:gap-3">
@@ -94,11 +117,12 @@ function OrderWizardSteps({ children, pasoInicial, descartar, alBloquear }: { ch
         : "rounded-xl border border-border bg-card p-4"}>
         {pasoPendiente ? <p id="bloqueo-paso" role="status" className="mb-4 text-sm text-muted-foreground">{pasoPendiente.motivo}</p> : null}
         <div className={`flex flex-wrap justify-between ${edicionProductos ? "gap-2" : "gap-3"}`}>
-          {pasoInicial === 4 && !bloqueado && visible < 4 ? <ActionLink href={ROUTES.adminOrders} variant="quiet">Volver a pedidos</ActionLink> : null}
+          {pasoInicial === 4 && !bloqueado && visible < 4 ? <ActionLink href={ROUTES.adminOrders} variant="quiet" onClick={alSalir}>Volver a pedidos</ActionLink> : null}
           {pasoInicial === 4 && !bloqueado && (!original || visible < 4) ? <button type="button" className={buttonVariants({ variant: "secondary" })} onClick={descartar}>Descartar cambios y volver al resumen</button> : null}
-          <button type="button" className={buttonVariants({ variant: "secondary" })} disabled={visible === 0 || bloqueado} onClick={() => ir(visible - 1)}>← Anterior</button>
+          <button type="button" className={buttonVariants({ variant: "secondary" })} disabled={visible === 0 || bloqueado} onClick={() => ir(Math.min(visible - 1, limite))}>← Anterior</button>
           {visible < 4 ? <button type="button" className={`${buttonVariants()} max-w-full whitespace-normal text-center${edicionProductos ? " ml-auto" : ""}`} disabled={Boolean(pasoPendiente)} aria-describedby={pasoPendiente ? "bloqueo-paso" : undefined} onClick={() => {
             if (pasoPendiente) return;
+            setMantenerPaso(false);
             setDesbloqueado((previo) => Math.max(previo, visible + 1));
             setActivo(visible + 1);
           }}>{pasos[visible].siguiente} · Siguiente →</button> : null}

@@ -63,6 +63,11 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
     setConfirmada(false);
   }
 
+  function regenerarVista() {
+    limpiarVista();
+    setIntento((actual) => actual + 1);
+  }
+
   async function establecer() {
     setGuardando(true);
     setConfirmada(false);
@@ -98,10 +103,7 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
             <span className="flex items-center gap-2 text-sm">
               <input type="radio" name="plantilla-portada" checked={plantilla === opcion}
                 onClick={() => {
-                  if (opcion === plantilla) {
-                    limpiarVista();
-                    setIntento((actual) => actual + 1);
-                  }
+                  if (opcion === plantilla) regenerarVista();
                 }}
                 onChange={() => {
                   limpiarVista();
@@ -134,10 +136,16 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
           </button>}
         </div>
       )}
-      <button type="button" disabled={!visible || guardando} onClick={establecer}
-        className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
-        {guardando ? "Guardando…" : "Establecer portada seleccionada"}
-      </button>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" disabled={!visible || guardando} onClick={regenerarVista}
+          className="rounded-lg border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50">
+          Regenerar vista previa
+        </button>
+        <button type="button" disabled={!visible || guardando} onClick={establecer}
+          className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+          {guardando ? "Guardando…" : guardada === plantilla ? "Guardar nueva portada" : "Establecer portada seleccionada"}
+        </button>
+      </div>
       {confirmada && <p role="status" className="text-sm">Portada establecida para la versión vigente.</p>}
     </section>
   );

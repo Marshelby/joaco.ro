@@ -7,20 +7,23 @@ import type { exigirSesionAdminPromociones } from "@/lib/admin/promociones";
 
 import { cargarFotoPublicidad, leerImagenAcotada } from "./fotografias";
 import { centrar, distribuirProductos, prepararEtiquetas, texto, textoComercial } from "./motor";
+import { ajustarTexto } from "./tipografia";
 import { ErrorPublicidad } from "./plantillas";
 import type { PlantillaPortada } from "./portadas";
 
 // Coordenadas en un lienzo 16:9 común, independiente del tamaño original.
 const ancho = 1600;
 const alto = 900;
-const precio = { x: 978, y: 168, w: 294, h: 70 };
-const ahorro = { x: 1360, y: 159, w: 168, h: 58 };
+const precio = { x: 960, y: 163, w: 312, h: 83 };
+const ahorro = { x: 1360, y: 140, w: 168, h: 57 };
+const inclinacionAhorro = -4;
 // La zona común reserva ambos laterales y el pie para las decoraciones.
 const productos = { x: 224, y: 306, w: 1152, h: 468 };
 const columnasMaximas = 4;
 const filasMaximas = 3;
 const separacionX = 48;
-const separacionY = 10;
+const separacionY = 28;
+const transparente = { r: 0, g: 0, b: 0, alpha: 0 };
 
 export async function cargarFondoPortada(
   supabase: Awaited<ReturnType<typeof exigirSesionAdminPromociones>>,
@@ -81,10 +84,43 @@ export async function cargarFondoPortada(
   return { fondo: original, dimensiones: `${meta.width} × ${meta.height}` };
 }
 
-const ajusteFondo = { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } } satisfies sharp.ResizeOptions;
+const ajusteFondo = { fit: "contain", background: transparente } satisfies sharp.ResizeOptions;
 
 export function generarMiniaturaPortada(fondo: sharp.Sharp) {
   return fondo.resize(320, 180, ajusteFondo).timeout({ seconds: 3 }).webp().toBuffer();
+}
+
+async function componerPrecio(importe: string): Promise<sharp.OverlayOptions[]> {
+  const { w, h, x, y } = precio;
+  const opciones = { precio: true };
+  const [frente, contorno] = await Promise.all([
+    ajustarTexto(importe, w - 16, h - 16, 88, 28, "#fff3d4", opciones),
+    ajustarTexto(importe, w - 16, h - 16, 88, 28, "#103322", opciones),
+  ]);
+  if (!frente || !contorno) throw new ErrorPublicidad("El precio no cabe en el recuadro de la portada.");
+
+  const centro = centrar(contorno, { x: 0, y: 2, w, h });
+  const baseSombra = await sharp({ create: { width: w, height: h, channels: 4, background: transparente } })
+    .composite([centro]).timeout({ seconds: 2 }).png().toBuffer();
+  const sombra = await sharp(baseSombra).blur(2).timeout({ seconds: 2 }).png().toBuffer();
+  const borde = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dy]) =>
+    centrar(contorno, { ...precio, x: x + dx, y: y + dy }));
+  return [{ input: sombra, left: x, top: y }, ...borde, centrar(frente, precio)];
+}
+
+async function componerAhorro(importe: string) {
+  // Reservar la expansión de la caja raster a cuatro grados antes de rotarla.
+  const seno = Math.sin(Math.abs(inclinacionAhorro) * Math.PI / 180);
+  const imagen = await ajustarTexto(importe, ahorro.w - Math.ceil(ahorro.h * seno) - 2,
+    ahorro.h - Math.ceil(ahorro.w * seno) - 2, 48, 24, "#073820", { precio: true });
+  if (!imagen) throw new ErrorPublicidad("El ahorro no cabe en la insignia de la portada.");
+
+  const rotada = await sharp(imagen.data).rotate(inclinacionAhorro, { background: transparente })
+    .timeout({ seconds: 2 }).png().toBuffer({ resolveWithObject: true });
+  if (rotada.info.width > ahorro.w || rotada.info.height > ahorro.h) {
+    throw new ErrorPublicidad("El ahorro rotado no cabe en la insignia de la portada.");
+  }
+  return centrar(rotada, ahorro);
 }
 
 export async function componerPortada(
@@ -127,10 +163,10 @@ export async function componerPortada(
   if (!plan) throw new ErrorPublicidad("Los componentes o sus nombres no caben con un tamaño legible.");
 
   const capas = [
-    await texto(precio, dineroPromocion(resumen.total_promocional_clp), 70, 38, "#ffffff", { precio: true }),
-    await texto(ahorro, dineroPromocion(resumen.ahorro_clp), 48, 28, "#073820", { precio: true }),
+    ...await componerPrecio(dineroPromocion(resumen.total_promocional_clp)),
+    await componerAhorro(dineroPromocion(resumen.ahorro_clp)),
   ];
-  const marco = { ancho: lado, alto: lado, color: "#ba9655", cantidad, circular: true };
+  const marco = { ancho: lado, alto: lado, color: "#287447", cantidad, circular: true };
   const faltantes = new Set<string>();
   for (let i = 0; i < plan.productos.length; i += 4) {
     signal.throwIfAborted();
@@ -149,6 +185,12 @@ export async function componerPortada(
   if (faltantes.size) throw new ErrorPublicidad(`Fotografías pendientes: ${[...faltantes].join(", ")}.`);
 
   for (const caja of plan.sumas) capas.push(await texto(caja, "+", 44, 30, configuracion.colores.acento));
+  // Un signo centrado en el espacio entre filas enlaza los grupos consecutivos.
+  for (let fila = 1; fila < filas.length; fila += 1) {
+    const inicioFila = plan.productos[fila * columnasMaximas].foto.y;
+    const caja = { x: ancho / 2 - 21, y: inicioFila - separacionY, w: 42, h: separacionY };
+    capas.push(await texto(caja, "+", 34, 24, configuracion.colores.acento));
+  }
   signal.throwIfAborted();
   const webp = await fondo.resize(ancho, alto, ajusteFondo).composite(capas).timeout({ seconds: 5 })
     .webp({ quality: 86 }).toBuffer();

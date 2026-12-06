@@ -197,36 +197,64 @@ type MarcoFoto = { ancho: number; alto: number; color: string; cantidad: number;
 
 async function enmarcarFotoCircular(imagen: sharp.Sharp, lado: number, color: string, signal: AbortSignal) {
   const centro = lado / 2;
-  const radio = centro - 6;
-  const diametroInterior = 2 * (radio - 3);
-  const foto = await imagen.resize(diametroInterior, diametroInterior, { fit: "inside" })
-    .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
+  const radio = centro - 5;
+  const { data, info } = await imagen.resize(lado, lado, { fit: "inside" })
+    .toColourspace("srgb").ensureAlpha().raw().timeout({ seconds: 3 }).toBuffer({ resolveWithObject: true });
   signal.throwIfAborted();
 
-  // Inscribir la diagonal conserva incluso las esquinas de una foto opaca.
-  const { width, height } = foto.info;
-  const escala = diametroInterior / Math.hypot(width, height);
-  const ajustada = escala < 1
-    ? await sharp(foto.data).resize({
+  // Ajustar al contorno visible permite ampliar las siluetas sin cortar sus extremos.
+  // En una foto opaca se conserva el rectángulo completo dentro del círculo.
+  const { width, height } = info;
+  let distanciaMaxima = 1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (!data[(y * width + x) * 4 + 3]) continue;
+      const dx = Math.abs(x + .5 - width / 2) + .5;
+      const dy = Math.abs(y + .5 - height / 2) + .5;
+      distanciaMaxima = Math.max(distanciaMaxima, dx * dx + dy * dy);
+    }
+  }
+  const escala = Math.min((radio - 4) / Math.sqrt(distanciaMaxima), (lado - 2) / Math.max(width, height));
+  const foto = await sharp(data, { raw: { width, height, channels: 4 } })
+    .resize({
       width: Math.max(1, Math.floor(width * escala)),
       height: Math.max(1, Math.floor(height * escala)),
       fit: "inside",
-    }).timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true })
-    : foto;
+    }).timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
   signal.throwIfAborted();
 
-  const base = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${lado}" height="${lado}">
-    <defs><filter id="sombra" filterUnits="userSpaceOnUse" x="0" y="0" width="${lado}" height="${lado}">
-      <feGaussianBlur stdDeviation="1.5"/>
-    </filter></defs>
-    <circle cx="${centro}" cy="${centro + 2}" r="${radio}" fill="#103822" opacity=".18" filter="url(#sombra)"/>
-    <circle cx="${centro}" cy="${centro}" r="${radio}" fill="#fff" stroke="${color}" stroke-width="1.5"/>
-  </svg>`);
-  return sharp(base).composite([{
-    input: ajustada.data,
-    left: Math.floor((lado - ajustada.info.width) / 2),
-    top: Math.floor((lado - ajustada.info.height) / 2),
-  }]).timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
+  const svg = (contenido: string) => Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${lado}" height="${lado}">${contenido}</svg>`,
+  );
+  const circulo = `cx="${centro}" cy="${centro}" r="${radio}"`;
+  const marco = svg(`<circle cx="${centro}" cy="${centro}" r="${radio - .8}"
+    fill="none" stroke="${color}" stroke-width="1.6"/>`);
+  const base = await sharp({
+    create: { width: lado, height: lado, channels: 4, background: "#fff" },
+  }).composite([
+    {
+      input: foto.data,
+      left: Math.floor((lado - foto.info.width) / 2),
+      top: Math.floor((lado - foto.info.height) / 2) - 1,
+    },
+    { input: marco },
+  ]).timeout({ seconds: 3 }).png().toBuffer();
+
+  // Aplicar la máscara después de unir foto, fondo y marco.
+  const recorte = await sharp(base).ensureAlpha().composite([
+    { input: svg(`<circle ${circulo} fill="white"/>`), blend: "dest-in" },
+  ]).timeout({ seconds: 3 }).png().toBuffer();
+  signal.throwIfAborted();
+
+  const sombra = svg(`
+    <defs><radialGradient id="sombra">
+      <stop offset="0" stop-color="#103822" stop-opacity=".24"/>
+      <stop offset="${radio / (radio + 2)}" stop-color="#103822" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#103822" stop-opacity="0"/>
+    </radialGradient></defs>
+    <circle cx="${centro}" cy="${centro + 2}" r="${radio + 2}" fill="url(#sombra)"/>`);
+  return sharp(sombra).composite([{ input: recorte }])
+    .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
 }
 
 async function enmarcarFoto(imagen: sharp.Sharp, marco: MarcoFoto, signal: AbortSignal) {

@@ -4,8 +4,9 @@ import { Dialog } from "@base-ui/react/dialog";
 import { ShoppingCart, X } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
+import { CartPromotionSelections } from "@/components/cart/cart-promotion-selections";
 import { CartLineItem } from "@/components/cart/cart-line-item";
-import { useCart } from "@/components/cart/cart-provider";
+import { mensajeContratoAntiguo, useCart } from "@/components/cart/cart-provider";
 import { CartSummary } from "@/components/cart/cart-summary";
 import { PublicLink } from "@/components/navigation/public-navigation-feedback";
 import { Button } from "@/components/ui/button";
@@ -20,10 +21,12 @@ export function useCartPreviewHandle() {
 }
 
 export function CartPreview({ children }: { children: ReactNode }) {
-  const { items, numeroItems, totalEstimado, isHydrated } = useCart();
+  const { items, numeroItems, promociones, cotizacionMixta, ahorroPromocional, totalEstimado, isHydrated, salidaAntiguaBloqueada, errorAlmacenamiento } = useCart();
   const [handle] = useState(() => Dialog.createHandle());
   const closeRef = useRef<HTMLButtonElement>(null);
-  const productLabel = numeroItems === 1 ? "producto" : "productos";
+  const productLabel = promociones.length
+    ? (numeroItems === 1 ? "línea" : "líneas")
+    : (numeroItems === 1 ? "producto" : "productos");
 
   return (
     <CartPreviewContext.Provider value={handle}>
@@ -50,7 +53,7 @@ export function CartPreview({ children }: { children: ReactNode }) {
               </header>
 
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                {isHydrated && numeroItems === 0 ? (
+                {isHydrated && numeroItems === 0 && !errorAlmacenamiento ? (
                   <div className="flex min-h-full flex-col items-center justify-center gap-4 p-6 text-center">
                     <ShoppingCart className="size-7 text-muted-foreground" aria-hidden="true" />
                     <p className="font-medium text-foreground">Tu carrito está vacío</p>
@@ -59,6 +62,8 @@ export function CartPreview({ children }: { children: ReactNode }) {
                 ) : isHydrated ? (
                   <div className="divide-y divide-border">
                     {items.map((item) => <CartLineItem key={`${item.productoId}:${item.presentacionId}`} item={item} />)}
+                    <CartPromotionSelections compact />
+                    {errorAlmacenamiento ? <p role="status" className="p-4 text-sm">No pudimos acceder al carrito guardado.</p> : null}
                   </div>
                 ) : null}
               </div>
@@ -67,7 +72,8 @@ export function CartPreview({ children }: { children: ReactNode }) {
                 <footer className="flex max-h-[60%] shrink-0 flex-col border-t border-border bg-card p-4 sm:p-5">
                   <div className="min-h-0 overflow-y-auto overscroll-contain">
                     <h2 className="mb-3 text-base font-semibold text-foreground">Resumen</h2>
-                    <CartSummary subtotal={totalEstimado} />
+                    {promociones.length && !cotizacionMixta ? <p role="status">El total estimado está pendiente. Revisa las promociones de tu carrito.</p> : <CartSummary subtotal={cotizacionMixta?.subtotal ?? totalEstimado} ahorro={cotizacionMixta ? ahorroPromocional : undefined} />}
+                    {salidaAntiguaBloqueada && !errorAlmacenamiento ? <p className="mt-3 text-sm">{mensajeContratoAntiguo}</p> : null}
                   </div>
                   <Button
                     nativeButton={false}
@@ -75,7 +81,7 @@ export function CartPreview({ children }: { children: ReactNode }) {
                     size="lg"
                     className="mt-4 w-full"
                   >
-                    Continuar pedido
+                    {promociones.length ? "Ver carrito completo" : "Continuar pedido"}
                   </Button>
                 </footer>
               ) : null}

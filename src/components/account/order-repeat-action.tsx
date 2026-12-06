@@ -36,7 +36,7 @@ function construirFeedback(resultado: ResultadoCargaCarrito, repeticion: Repetic
 
 export function OrderRepeatAction({ pedidoId, numeroPedido, estado }: { pedidoId: string; numeroPedido: string; estado: EstadoPedidoCuenta }) {
   const router = useRouter();
-  const { numeroItems, cargarLineas, isHydrated } = useCart();
+  const { numeroItems, promociones, cargarLineas, isHydrated } = useCart();
   const [resolviendo, setResolviendo] = useState(false);
   const [dialogoAbierto, setDialogoAbierto] = useState(false);
   const [dialogoCancelacionAbierto, setDialogoCancelacionAbierto] = useState(false);
@@ -67,6 +67,10 @@ export function OrderRepeatAction({ pedidoId, numeroPedido, estado }: { pedidoId
 
     if (resultado.estado === "pedido_no_encontrado" || resultado.estado === "no_autorizado") {
       setFeedback({ mensaje: "No fue posible preparar este pedido para repetir.", detalle: null });
+      return;
+    }
+    if (resultado.estado === "contiene_promociones") {
+      setFeedback({ mensaje: "La repetición de pedidos con promociones aún no está habilitada.", detalle: null });
       return;
     }
     if (resultado.estado === "error") {
@@ -118,11 +122,11 @@ export function OrderRepeatAction({ pedidoId, numeroPedido, estado }: { pedidoId
           <Dialog.Backdrop className="motion-dialog-backdrop fixed inset-0 z-50 bg-foreground/25" />
           <Dialog.Viewport className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center">
             <Dialog.Popup className="motion-dialog-content w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl outline-none sm:p-6">
-              <Dialog.Title className="text-lg font-semibold tracking-tight text-foreground">Ya tienes productos en tu carrito</Dialog.Title>
-              <Dialog.Description className="mt-2 text-sm leading-6 text-muted-foreground">¿Quieres sumar este pedido a tu carrito actual o empezar un carrito nuevo con este pedido?</Dialog.Description>
+              <Dialog.Title className="text-lg font-semibold tracking-tight text-foreground">Ya tienes una selección en tu carrito</Dialog.Title>
+              <Dialog.Description className="mt-2 text-sm leading-6 text-muted-foreground">{promociones.length ? "Puedes sumar los productos de este pedido o reemplazar los productos normales. Conservaremos tus promociones." : "¿Quieres sumar este pedido a tu carrito actual o empezar un carrito nuevo con este pedido?"}</Dialog.Description>
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
                 <Button type="button" variant="outline" className="w-full" onClick={() => pendiente && aplicarRepeticion(pendiente, "fusionar")}>Sumar al carrito actual</Button>
-                <Button type="button" className="w-full" onClick={() => pendiente && aplicarRepeticion(pendiente, "reemplazar")}>Empezar carrito nuevo</Button>
+                <Button type="button" className="w-full" onClick={() => pendiente && aplicarRepeticion(pendiente, "reemplazar")}>{promociones.length ? "Reemplazar productos normales" : "Empezar carrito nuevo"}</Button>
               </div>
               <Dialog.Close className="mt-3 min-h-11 w-full rounded-lg text-sm font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">Cancelar</Dialog.Close>
             </Dialog.Popup>

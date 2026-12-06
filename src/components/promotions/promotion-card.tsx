@@ -1,6 +1,7 @@
-import { ChevronDown, ShoppingCart } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useId } from "react";
 
+import { PromotionCartAction } from "@/components/promotions/promotion-cart-action";
 import { PromotionCover } from "@/components/promotions/promotion-cover";
 import { PromotionPhoto } from "@/components/promotions/promotion-photo";
 import { formatCLP } from "@/lib/formatters";
@@ -35,7 +36,6 @@ function describeComponent({ nombre, presentacion, cantidad, contenido_presentac
 
 export function PromotionCard({ promotion, featured = false }: { promotion: StorefrontPromotion; featured?: boolean }) {
   const titleId = useId();
-  const cartNoteId = useId();
   const components = promotion.componentes;
   const photos = components.slice(0, 4);
   const additionalCount = components.length - photos.length;
@@ -132,18 +132,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
           </ul>
         </details>
 
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            disabled
-            aria-describedby={cartNoteId}
-            className="flex min-h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-primary/85 px-3 py-2 text-center text-sm font-semibold text-primary-foreground"
-          >
-            <ShoppingCart aria-hidden="true" className="size-4 shrink-0" />
-            Agregar al carrito
-          </button>
-          <p id={cartNoteId} className="text-center text-sm text-muted-foreground">Disponible próximamente</p>
-        </div>
+        <PromotionCartAction key={promotion.version_publica_id} versionId={promotion.version_publica_id} />
       </div>
     </article>
   );

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, ExternalLink, MessageCircle, ShieldCheck } from "lucide-react";
 import { PublicLink } from "@/components/navigation/public-navigation-feedback";
-import { useCart } from "@/components/cart/cart-provider";
+import { mensajeContratoAntiguo, useCart } from "@/components/cart/cart-provider";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/config/routes";
 import { datosSolicitud, respuestaSolicitud, type DatosSolicitud, type RespuestaSolicitud } from "@/lib/posibles-pedidos/contrato";
@@ -32,7 +32,7 @@ function recuperarContacto(datos: DatosSolicitud) {
 }
 type Confirmada = { datos: DatosSolicitud; respuesta: RespuestaSolicitud };
 export function WhatsappForm({ registroDisponible }: { registroDisponible: boolean }) {
-  const { items, isHydrated, totalEstimado } = useCart();
+  const { items, isHydrated, totalEstimado, salidaAntiguaBloqueada, errorAlmacenamiento, obtenerItemsParaSalidaAntigua } = useCart();
   const [fechas, setFechas] = useState<string[]>([]);
   const [cargandoFechas, setCargandoFechas] = useState(true);
   const [form, setForm] = useState({ nombre: "", telefono: "", localidad: "", fecha: "", observaciones: "" });
@@ -91,6 +91,11 @@ export function WhatsappForm({ registroDisponible }: { registroDisponible: boole
     event.preventDefault();
     if (!registroDisponible) { setError("El registro por WhatsApp no está disponible por configuración del servicio."); return; }
     if (enviandoRef.current) return;
+    const seleccion = obtenerItemsParaSalidaAntigua();
+    if (seleccion === null || (!pendienteDatos && seleccion !== items)) {
+      setError("Revisa el carrito antes de continuar.");
+      return;
+    }
     if (!pendienteDatos && (cargandoFechas || !fechas.includes(form.fecha))) { setError("Selecciona una fecha de entrega disponible."); return; }
     if (!pendienteDatos && !form.localidad.trim()) { setError("Indica tu localidad."); return; }
     const validado = datosSolicitud.safeParse(pendienteDatos ?? { nombre: form.nombre, telefono: `+569${form.telefono}`, fecha: form.fecha, observaciones: `Localidad: ${form.localidad.trim()}${form.observaciones.trim() ? `\n${form.observaciones.trim()}` : ""}`, items: items.map((i) => ({ presentacion_id: i.presentacionId, cantidad: i.cantidad })) });
@@ -101,6 +106,11 @@ export function WhatsappForm({ registroDisponible }: { registroDisponible: boole
       await navigator.locks.request("hidro-leufu-posible-registro", async () => {
         const datos = validado.data;
         const huella = await huellaIntento(datos, contexto);
+        const actual = obtenerItemsParaSalidaAntigua();
+        if (actual === null || (!pendienteDatos && actual !== seleccion)) {
+          setError("El carrito cambió. Revisa tu selección antes de continuar.");
+          return;
+        }
         const intento = obtenerIntento(localStorage, huella);
         raizRef.current = contexto ?? { clave: intento.clave, secreto: intento.secreto };
         if (intento.respuesta) { setConfirmada({ datos, respuesta: intento.respuesta }); window.location.assign(enlaceSolicitud(datos, intento.respuesta)); return; }
@@ -130,13 +140,14 @@ export function WhatsappForm({ registroDisponible }: { registroDisponible: boole
         const respuesta = respuestaSolicitud.parse(resultado.solicitud);
         // Mostrar éxito incluso si después falla el almacenamiento; no volver a enviar en esta vista.
         setConfirmada({ datos, respuesta });
-        try { guardarRespuesta(localStorage, huella, intento, respuesta); } finally { window.location.assign(enlaceSolicitud(datos, respuesta)); }
+        try { guardarRespuesta(localStorage, huella, intento, respuesta); } finally { if (obtenerItemsParaSalidaAntigua() !== null) window.location.assign(enlaceSolicitud(datos, respuesta)); }
       });
     } catch { setError("No pudimos verificar el resultado. Conservamos el mismo intento: pulsa Reintentar solicitud."); }
     finally { setEnviando(false); enviandoRef.current = false; }
   }
 
   if (!isHydrated) return <p role="status">Cargando tu carrito…</p>;
+  if (salidaAntiguaBloqueada) return <section><p role="status">{errorAlmacenamiento ? "No pudimos acceder al carrito guardado." : mensajeContratoAntiguo}</p><PublicLink href={ROUTES.cart} className="underline">Volver al carrito</PublicLink></section>;
   if (confirmada) {
     const enlace = enlaceSolicitud(confirmada.datos, confirmada.respuesta);
     return <section className="mx-auto max-w-2xl rounded-3xl border border-primary/20 bg-card p-6 sm:p-10">
@@ -145,7 +156,7 @@ export function WhatsappForm({ registroDisponible }: { registroDisponible: boole
       <h1 className="mt-2 text-3xl font-semibold tracking-tight">Ahora conversemos por WhatsApp</h1>
       <p className="mt-3 text-sm font-medium">Versión {confirmada.respuesta.version_solicitud} de un máximo de 5</p><p className="mt-3 leading-7 text-muted-foreground">Tu solicitud quedó registrada. Hidro Leufú debe revisar disponibilidad, entrega y total antes de confirmar el pedido.</p>
       <div className="mt-6 rounded-2xl bg-muted/50 p-4"><p className="break-all font-mono text-sm">{confirmada.respuesta.codigo_solicitud ?? confirmada.respuesta.codigo}</p><p className="mt-2 text-sm">{formatFechaEntregaLarga(confirmada.respuesta.fecha_solicitada)} · {formatCLP(confirmada.respuesta.total)} referenciales</p></div>
-      <Button render={<a href={enlace} target="_blank" rel="noopener noreferrer" />} className="mt-6 w-full bg-[#167647] text-white hover:bg-[#115c37]" size="lg"><MessageCircle aria-hidden="true" />Abrir WhatsApp<ExternalLink aria-hidden="true" className="size-4" /></Button>
+      <Button render={<a href={enlace} onClick={(event) => { if (obtenerItemsParaSalidaAntigua() === null) event.preventDefault(); }} target="_blank" rel="noopener noreferrer" />} className="mt-6 w-full bg-[#167647] text-white hover:bg-[#115c37]" size="lg"><MessageCircle aria-hidden="true" />Abrir WhatsApp<ExternalLink aria-hidden="true" className="size-4" /></Button>
       <p className="mt-3 text-sm leading-6 text-muted-foreground">Abrir WhatsApp no envía el mensaje automáticamente. Revisa el texto y pulsa Enviar en WhatsApp. Esta solicitud aún no es un pedido oficialmente aceptado.</p>
       <details className="mt-4 text-sm"><summary className="cursor-pointer font-medium">Ver productos registrados</summary><ul className="mt-2 space-y-2">{confirmada.respuesta.items.map((i,n) => <li key={n}>{i.producto} · {i.presentacion} · {i.cantidad} × {formatCLP(i.precio_unitario)}</li>)}</ul></details>
       {confirmada.respuesta.version_solicitud < 5 ? <Button type="button" variant="outline" className="mt-6 w-full" onClick={() => {

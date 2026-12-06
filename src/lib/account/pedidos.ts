@@ -140,6 +140,7 @@ type PedidoDetalleFila = Omit<PedidoListadoFila, "items_pedido"> & {
 
 type ItemRepeticionFila = {
   id: string;
+  pedido_promocion_id: string | null;
   producto_id: string | null;
   presentacion_producto_id: string | null;
   nombre_producto_snapshot: string;
@@ -240,14 +241,14 @@ export async function obtenerPedidoCuenta(id: string): Promise<PedidoCuentaDetal
   };
 }
 
-export async function obtenerLineasRepetiblesPedido(id: string): Promise<LineasRepetiblesPedido | null> {
+export async function obtenerLineasRepetiblesPedido(id: string): Promise<LineasRepetiblesPedido | "contiene_promociones" | null> {
   const cliente = await obtenerClienteActual();
   if (!cliente) return null;
 
   const supabase = await crearClienteSupabaseServidor();
   const { data, error } = await supabase
     .from("pedidos")
-    .select("items_pedido(id,producto_id,presentacion_producto_id,nombre_producto_snapshot,cantidad)")
+    .select("items_pedido(id,producto_id,presentacion_producto_id,nombre_producto_snapshot,cantidad,pedido_promocion_id)")
     .eq("id", id)
     .eq("cliente_id", cliente.id)
     .maybeSingle();
@@ -256,6 +257,7 @@ export async function obtenerLineasRepetiblesPedido(id: string): Promise<LineasR
   if (!data) return null;
 
   const itemsHistoricos = ((data as unknown as { items_pedido: ItemRepeticionFila[] | null }).items_pedido ?? []);
+  if (itemsHistoricos.some((item) => item.pedido_promocion_id !== null)) return "contiene_promociones";
   const presentacionesIds = itemsHistoricos.flatMap((item) => item.presentacion_producto_id ? [item.presentacion_producto_id] : []);
   const productosActuales = await getStorefrontProductsByPresentationIds(presentacionesIds);
   const productosPorPresentacion = new Map(

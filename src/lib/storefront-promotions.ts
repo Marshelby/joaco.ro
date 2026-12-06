@@ -5,29 +5,9 @@ import { cache } from "react";
 
 import { crearClienteSupabaseCatalogo } from "@/lib/supabase/storefront";
 
-type PromotionComponent = {
-  nombre: string;
-  presentacion: string;
-  cantidad: number;
-  contenido_presentacion: number;
-  unidad: string;
-  modo_cantidad: "kg_fraccionable" | "presentacion_cerrada" | "unidad";
-  imagen: string | null;
-  precio_original_unitario_clp: string;
-  total_original_clp: string;
-  total_promocional_clp: string;
-  ahorro_clp: string;
-};
+import type { VersionPromocional } from "@/lib/cart-promotions";
 
-export type StorefrontPromotion = {
-  portada_publica?: string | null;
-  nombre: string;
-  descripcion: string | null;
-  total_original_clp: string;
-  total_promocional_clp: string;
-  ahorro_clp: string;
-  componentes: PromotionComponent[];
-};
+export type StorefrontPromotion = Omit<VersionPromocional, "version_publica_id"> & { version_publica_id?: string };
 
 // null distingue un fallo de lectura de una consulta correcta sin ofertas.
 export const getStorefrontPromotions = cache(async (): Promise<StorefrontPromotion[] | null> => {

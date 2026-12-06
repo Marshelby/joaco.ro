@@ -11,6 +11,7 @@ export type ResultadoPrepararRepeticion =
   | { estado: "ok"; lineasValidas: LineasRepetiblesPedido["lineasValidas"]; lineasOmitidas: LineasRepetiblesPedido["lineasOmitidas"] }
   | { estado: "no_autorizado" }
   | { estado: "pedido_no_encontrado" }
+  | { estado: "contiene_promociones" }
   | { estado: "error" };
 
 export type EstadoCancelacionPedidoCliente = {
@@ -33,6 +34,7 @@ export async function prepararRepeticionPedido(pedidoId: string): Promise<Result
   try {
     const resultado = await obtenerLineasRepetiblesPedido(pedidoId);
     if (!resultado) return { estado: "pedido_no_encontrado" };
+    if (resultado === "contiene_promociones") return { estado: resultado };
     return { estado: "ok", ...resultado };
   } catch {
     return { estado: "error" };

@@ -17,3 +17,7 @@ export type CartItem = {
 };
 
 export type CartProductInput = Omit<CartItem, "cantidad" | "observacion">;
+
+export type CartLine =
+  | { tipo: "producto"; item: CartItem }
+  | import("@/lib/cart-promotions").LineaPromocional;

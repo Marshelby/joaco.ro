@@ -7,7 +7,7 @@ import type { PointerEvent, ReactNode } from "react";
 import styles from "./promotion-carousel.module.css";
 
 const rotationDelay = 6000;
-const controlClass = "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card/95 text-primary shadow-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-disabled:cursor-default aria-disabled:opacity-60";
+const controlClass = "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#c3a05a] bg-[#fffdf7] text-primary shadow-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 type Direction = -1 | 1;
 type Position = { active: number; previous: number; direction: Direction };
@@ -71,11 +71,15 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
   }, [count, expanded, focused, hovered, paused, position, reducedMotion, touching]);
 
   function navigate(index: number, direction: Direction) {
-    if (index === position.active || viewport.current?.querySelector("details[open]")) return;
+    if (index === position.active) return;
 
     if (viewport.current?.contains(document.activeElement)) {
       carousel.current?.focus({ preventScroll: true });
     }
+    viewport.current?.querySelectorAll<HTMLDetailsElement>("details[open]").forEach((details) => {
+      details.open = false;
+    });
+    setExpanded(false);
     setPosition({ active: index, previous: position.active, direction });
     setAnnouncement(`Promoción ${index + 1} de ${count}`);
   }
@@ -92,7 +96,7 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      canSwipe: target instanceof Element && !target.closest("summary, button"),
+      canSwipe: target instanceof Element && !target.closest("button"),
     };
     setTouching(true);
   }
@@ -132,9 +136,7 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
       }}
       onKeyDown={(event) => {
         setFocused(true);
-        const { target } = event;
-        if (expanded || (target instanceof Element && target.closest("details")) || event.altKey
-          || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();
           step(event.key === "ArrowLeft" ? -1 : 1);
@@ -177,7 +179,6 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
           type="button"
           aria-label="Promoción anterior"
           aria-controls={viewportId}
-          aria-disabled={expanded}
           className={`${controlClass} absolute top-3 left-3 z-10 md:top-1/2 md:left-0 md:-translate-y-1/2`}
           onClick={() => step(-1)}
         >
@@ -187,7 +188,6 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
           type="button"
           aria-label="Promoción siguiente"
           aria-controls={viewportId}
-          aria-disabled={expanded}
           className={`${controlClass} absolute top-3 right-3 z-10 md:top-1/2 md:right-0 md:-translate-y-1/2`}
           onClick={() => step(1)}
         >
@@ -203,11 +203,10 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
             aria-label={`Ir a la promoción ${index + 1} de ${count}`}
             aria-controls={viewportId}
             aria-current={index === position.active ? "true" : undefined}
-            aria-disabled={expanded}
-            className="group flex size-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring aria-disabled:cursor-default"
+            className="group flex size-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => navigate(index, index > position.active ? 1 : -1)}
           >
-            <span aria-hidden="true" className="size-2.5 rounded-full bg-primary/35 group-aria-[current=true]:w-5 group-aria-[current=true]:bg-primary" />
+            <span aria-hidden="true" className="size-2.5 rounded-full bg-[#b89758]/60 group-hover:bg-primary/60 group-aria-[current=true]:w-5 group-aria-[current=true]:bg-primary" />
           </button>
         ))}
         {!reducedMotion && (

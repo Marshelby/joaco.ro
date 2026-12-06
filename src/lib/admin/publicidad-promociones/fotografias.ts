@@ -193,11 +193,46 @@ function medirAlfa(datos: Buffer, ancho: number, alto: number) {
   };
 }
 
-type MarcoFoto = { ancho: number; alto: number; color: string; cantidad: number };
+type MarcoFoto = { ancho: number; alto: number; color: string; cantidad: number; circular?: boolean };
+
+async function enmarcarFotoCircular(imagen: sharp.Sharp, lado: number, color: string, signal: AbortSignal) {
+  const centro = lado / 2;
+  const radio = centro - 6;
+  const diametroInterior = 2 * (radio - 3);
+  const foto = await imagen.resize(diametroInterior, diametroInterior, { fit: "inside" })
+    .timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
+  signal.throwIfAborted();
+
+  // Inscribir la diagonal conserva incluso las esquinas de una foto opaca.
+  const { width, height } = foto.info;
+  const escala = diametroInterior / Math.hypot(width, height);
+  const ajustada = escala < 1
+    ? await sharp(foto.data).resize({
+      width: Math.max(1, Math.floor(width * escala)),
+      height: Math.max(1, Math.floor(height * escala)),
+      fit: "inside",
+    }).timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true })
+    : foto;
+  signal.throwIfAborted();
+
+  const base = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${lado}" height="${lado}">
+    <defs><filter id="sombra" filterUnits="userSpaceOnUse" x="0" y="0" width="${lado}" height="${lado}">
+      <feGaussianBlur stdDeviation="1.5"/>
+    </filter></defs>
+    <circle cx="${centro}" cy="${centro + 2}" r="${radio}" fill="#103822" opacity=".18" filter="url(#sombra)"/>
+    <circle cx="${centro}" cy="${centro}" r="${radio}" fill="#fff" stroke="${color}" stroke-width="1.5"/>
+  </svg>`);
+  return sharp(base).composite([{
+    input: ajustada.data,
+    left: Math.floor((lado - ajustada.info.width) / 2),
+    top: Math.floor((lado - ajustada.info.height) / 2),
+  }]).timeout({ seconds: 3 }).png().toBuffer({ resolveWithObject: true });
+}
 
 async function enmarcarFoto(imagen: sharp.Sharp, marco: MarcoFoto, signal: AbortSignal) {
   const { ancho, alto, color, cantidad } = marco;
   const lado = Math.min(ancho, alto);
+  if (marco.circular) return enmarcarFotoCircular(imagen, lado, color, signal);
   const escala = Math.min(1, lado / 300, Math.sqrt(3 / cantidad));
   const desenfoque = 1.3 + 2.5 * escala;
   const descenso = 1 + 2 * escala;
@@ -257,7 +292,7 @@ async function tratarFoto(imagen: sharp.Sharp, ancho: number, alto: number, sign
     Math.min(ancho, alto) >= 48 && Math.min(alfa.region.width, alfa.region.height) >= 12;
   const producto = sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } })
     .extract(alfa.region);
-  if (!sombra) return { imagen: await enmarcarFoto(producto, marco, signal) };
+  if (marco.circular || !sombra) return { imagen: await enmarcarFoto(producto, marco, signal) };
 
   const reserva = Math.max(4, Math.min(12, Math.round(Math.min(ancho, alto) * .04)));
   const foto = await producto.resize(ancho, alto - reserva, { fit: "inside" })
@@ -313,6 +348,7 @@ export async function cargarFotoPublicidad(
         return { imagen: await enmarcarFoto(imagen.clone().autoOrient(), marco, signal) };
       } catch {
         signal.throwIfAborted();
+        if (marco.circular) return { motivo: "no se pudo componer la fotografía circular" };
         // Si falla el tratamiento opcional, aún se puede componer la foto original.
       }
     }

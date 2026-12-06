@@ -57,6 +57,12 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
     };
   }, [ruta, intento]);
 
+  function limpiarVista() {
+    setVista(undefined);
+    setError("");
+    setConfirmada(false);
+  }
+
   async function establecer() {
     setGuardando(true);
     setConfirmada(false);
@@ -91,11 +97,15 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
             )}
             <span className="flex items-center gap-2 text-sm">
               <input type="radio" name="plantilla-portada" checked={plantilla === opcion}
+                onClick={() => {
+                  if (opcion === plantilla) {
+                    limpiarVista();
+                    setIntento((actual) => actual + 1);
+                  }
+                }}
                 onChange={() => {
-                  setVista(undefined);
+                  limpiarVista();
                   setPlantilla(opcion);
-                  setError("");
-                  setConfirmada(false);
                 }} />
               {nombre}
             </span>

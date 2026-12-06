@@ -43,7 +43,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
 
   const gallery = (
     <div className={cn(
-      "relative grid h-52 gap-1.5 bg-linear-to-br from-primary/10 to-secondary p-3 sm:h-64 sm:p-4",
+      "relative grid h-52 gap-1.5 bg-linear-to-br from-[#f0f5e9] to-[#fcf3dc] p-3 sm:h-64 sm:p-4",
       featured && "md:h-auto md:min-h-96 md:max-h-[30rem]",
       photos.length === 2 && "grid-cols-2",
       photos.length === 3 && "grid-cols-3",
@@ -73,7 +73,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
     <article
       aria-labelledby={titleId}
       className={cn(
-        "grid h-full min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm",
+        "grid h-full min-w-0 overflow-hidden rounded-2xl border border-[#c3a05a] bg-[#fffdf7] shadow-[0_5px_16px_#10382214]",
         featured && "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]",
       )}
     >
@@ -81,9 +81,12 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
         ? <PromotionCover key={promotion.portada_publica} id={promotion.portada_publica} fallback={gallery} />
         : gallery}
 
-      <div className="flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+      <div className={cn(
+        "flex min-w-0 flex-col gap-4 border-t border-[#d8bd85] p-4 sm:p-6",
+        featured && "md:border-t-0 md:border-l",
+      )}>
         <div className="space-y-2">
-          <Heading id={titleId} className={cn("text-2xl leading-tight font-semibold tracking-tight text-foreground wrap-anywhere", featured && "lg:text-4xl")}>
+          <Heading id={titleId} className={cn("text-2xl leading-tight font-semibold tracking-tight text-primary wrap-anywhere", featured && "lg:text-4xl")}>
             {promotion.nombre}
           </Heading>
           {promotion.descripcion && (
@@ -91,7 +94,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
           )}
         </div>
 
-        <dl className="mt-auto flex flex-wrap items-end justify-between gap-x-4 gap-y-2 rounded-xl bg-primary/6 px-3 py-3 sm:px-4">
+        <dl className="mt-auto flex flex-wrap items-end justify-between gap-x-4 gap-y-2 rounded-xl border border-primary/10 bg-[#eff5e9] px-3 py-3 sm:px-4">
           <div className="min-w-0">
             <dt className="sr-only">Precio original</dt>
             <dd className="text-sm text-muted-foreground wrap-anywhere"><s>{money(promotion.total_original_clp)}</s></dd>
@@ -100,18 +103,18 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
               {money(promotion.total_promocional_clp)}
             </dd>
           </div>
-          <div className="flex min-w-0 flex-wrap gap-x-1 rounded-lg bg-primary/10 px-2.5 py-1 text-sm font-semibold text-primary">
+          <div className="flex min-w-0 flex-wrap gap-x-1 rounded-lg border border-[#d8bd85] bg-[#fcf0d3] px-2.5 py-1 text-sm font-semibold text-primary">
             <dt>Ahorro</dt>
             <dd className="min-w-0 wrap-anywhere">{money(promotion.ahorro_clp)}</dd>
           </div>
         </dl>
 
-        <details className="group rounded-xl border border-border">
+        <details className="group rounded-xl border border-[#e0cda6]">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
             <span>Productos incluidos ({components.length})</span>
             <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180 motion-safe:transition-transform" />
           </summary>
-          <ul className="divide-y divide-border border-t border-border px-3">
+          <ul className="divide-y divide-[#e0cda6] border-t border-[#e0cda6] px-3">
             {components.map((component, position) => {
               const { name, quantity } = describeComponent(component);
               return (

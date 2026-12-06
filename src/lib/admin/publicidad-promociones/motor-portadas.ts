@@ -6,24 +6,21 @@ import { dineroPromocion, type DetallePromocion, type ResumenPrecio } from "@/li
 import type { exigirSesionAdminPromociones } from "@/lib/admin/promociones";
 
 import { cargarFotoPublicidad, leerImagenAcotada } from "./fotografias";
-import { centrar, distribuirProductos, filasEquilibradas, prepararEtiquetas, texto, textoComercial } from "./motor";
+import { centrar, distribuirProductos, prepararEtiquetas, texto, textoComercial } from "./motor";
 import { ErrorPublicidad } from "./plantillas";
 import type { PlantillaPortada } from "./portadas";
 
 // Coordenadas en un lienzo 16:9 común, independiente del tamaño original.
 const ancho = 1600;
 const alto = 900;
-const precio = { x: 965, y: 159, w: 320, h: 86 };
-const ahorro = { x: 1320, y: 152, w: 215, h: 72 };
-const productos = { x: 188, y: 310, w: 1224, h: 472 };
-const columnasMaximas = 6;
-const config = {
-  colores: { tinta: "#103822", acento: "#126838", verdeOscuro: "#073820" },
-  reglas: {
-    separacionX: 34, separacionY: 14,
-    anchoMinimoFoto: 145, altoMinimoFoto: 84, ladoSuma: 32,
-  },
-};
+const precio = { x: 978, y: 168, w: 294, h: 70 };
+const ahorro = { x: 1360, y: 159, w: 168, h: 58 };
+// La zona común reserva ambos laterales y el pie para las decoraciones.
+const productos = { x: 224, y: 306, w: 1152, h: 468 };
+const columnasMaximas = 4;
+const filasMaximas = 3;
+const separacionX = 48;
+const separacionY = 10;
 
 export async function cargarFondoPortada(
   supabase: Awaited<ReturnType<typeof exigirSesionAdminPromociones>>,
@@ -97,31 +94,43 @@ export async function componerPortada(
   fotos: Map<string, string | null>,
   signal: AbortSignal,
 ) {
-  if (!componentes.length || componentes.length > 18) {
-    throw new ErrorPublicidad("La cantidad de componentes supera el espacio legible de una portada.");
+  const cantidad = componentes.length;
+  if (!cantidad || cantidad > columnasMaximas * filasMaximas) {
+    throw new ErrorPublicidad("La portada admite hasta 12 componentes con un tamaño legible.");
   }
 
-  const alternativas = Array.from({ length: columnasMaximas }, (_, i) =>
-    filasEquilibradas(componentes.length, columnasMaximas - i));
-  const configuracion = {
-    ...config,
-    reglas: { ...config.reglas, filasPorCantidad: { [componentes.length]: alternativas } },
+  const filas = Array.from({ length: Math.ceil(cantidad / columnasMaximas) }, (_, i) =>
+    Math.min(columnasMaximas, cantidad - i * columnasMaximas));
+  const columnas = filas[0];
+  const anchoComposicion = Math.min(productos.w, columnas * 350 + (columnas - 1) * separacionX);
+  const anchoCelda = Math.floor((anchoComposicion - (columnas - 1) * separacionX) / columnas);
+  const altoFila = Math.floor((productos.h - (filas.length - 1) * separacionY) / filas.length);
+  const lado = Math.min(318, anchoCelda - 12, altoFila - 66);
+  const altoComposicion = filas.length === 1 ? lado + 84 : productos.h;
+  const zona = {
+    x: productos.x + Math.floor((productos.w - anchoComposicion) / 2),
+    w: anchoComposicion,
+    y: productos.y + Math.floor((productos.h - altoComposicion) / 2),
+    h: altoComposicion,
   };
-  const plan = await distribuirProductos(componentes.map(textoComercial), productos, configuracion,
+  const configuracion = {
+    colores: { tinta: "#103822", acento: "#126838" },
+    ladoFotoCircular: lado,
+    reglas: {
+      separacionX, separacionY,
+      anchoMinimoFoto: lado, altoMinimoFoto: lado, ladoSuma: 42,
+      filasPorCantidad: { [cantidad]: [filas] },
+    },
+  };
+  const plan = await distribuirProductos(componentes.map(textoComercial), zona, configuracion,
     prepararEtiquetas(configuracion), columnasMaximas, signal);
   if (!plan) throw new ErrorPublicidad("Los componentes o sus nombres no caben con un tamaño legible.");
 
-  const { acento, verdeOscuro } = config.colores;
   const capas = [
-    await texto(precio, dineroPromocion(resumen.total_promocional_clp), 76, 42, "#ffffff", { precio: true }),
-    await texto(ahorro, dineroPromocion(resumen.ahorro_clp), 58, 32, verdeOscuro, { precio: true }),
+    await texto(precio, dineroPromocion(resumen.total_promocional_clp), 70, 38, "#ffffff", { precio: true }),
+    await texto(ahorro, dineroPromocion(resumen.ahorro_clp), 48, 28, "#073820", { precio: true }),
   ];
-  const marco = {
-    ancho: Math.min(...plan.productos.map(({ foto }) => foto.w)),
-    alto: Math.min(...plan.productos.map(({ foto }) => foto.h)),
-    color: acento,
-    cantidad: plan.productos.length,
-  };
+  const marco = { ancho: lado, alto: lado, color: "#ba9655", cantidad, circular: true };
   const faltantes = new Set<string>();
   for (let i = 0; i < plan.productos.length; i += 4) {
     signal.throwIfAborted();
@@ -139,7 +148,7 @@ export async function componerPortada(
   }
   if (faltantes.size) throw new ErrorPublicidad(`Fotografías pendientes: ${[...faltantes].join(", ")}.`);
 
-  for (const caja of plan.sumas) capas.push(await texto(caja, "+", 30, 20, acento));
+  for (const caja of plan.sumas) capas.push(await texto(caja, "+", 44, 30, configuracion.colores.acento));
   signal.throwIfAborted();
   const webp = await fondo.resize(ancho, alto, ajusteFondo).composite(capas).timeout({ seconds: 5 })
     .webp({ quality: 86 }).toBuffer();

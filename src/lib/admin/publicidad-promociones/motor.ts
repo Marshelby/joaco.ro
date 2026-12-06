@@ -16,6 +16,7 @@ type ReglasProductos = Pick<Configuracion["reglas"],
 type ConfiguracionProductos = {
   colores: Pick<Configuracion["colores"], "tinta" | "acento">;
   reglas: ReglasProductos;
+  ladoFotoCircular?: number;
 };
 type Imagen = NonNullable<Awaited<ReturnType<typeof ajustarTexto>>>;
 type FilaEtiqueta = Imagen[];
@@ -220,6 +221,12 @@ export function prepararEtiquetas(config: ConfiguracionProductos) {
         if (nombre) return [[detalle], [nombre]];
         if (max !== 22) continue;
 
+        if (config.ladoFotoCircular) {
+          const nombreEnvuelto = await ajustarTexto(producto.etiqueta, ancho, disponible - detalle.info.height,
+            20, 20, colores.tinta, { negrita: false, envolver: true });
+          if (nombreEnvuelto) return [[detalle], [nombreEnvuelto]];
+        }
+
         // Si el nombre completo no cabe en la segunda línea, empieza junto a la cantidad.
         const palabras = producto.etiqueta.split(" ");
         const anchoRestante = ancho - detalle.info.width - espacioEntreEtiquetas;
@@ -265,9 +272,11 @@ export async function distribuirProductos(
       const altoEtiqueta = Math.max(altoMinimoEtiqueta,
         impreso.reduce((total, fila) => total + altoFilaEtiqueta(fila), 0) + espacioEntreEtiquetas);
       const altoFoto = caja.h - altoEtiqueta - separacionFoto;
-      const anchoFoto = Math.min(caja.w - 12, Math.max(reglas.anchoMinimoFoto, Math.floor(altoFoto * 1.55)));
+      const anchoFoto = config.ladoFotoCircular ??
+        Math.min(caja.w - 12, Math.max(reglas.anchoMinimoFoto, Math.floor(altoFoto * 1.55)));
       if (altoFoto < reglas.altoMinimoFoto) break;
-      let yTexto = caja.y + altoFoto + separacionFoto;
+      const altoImagen = config.ladoFotoCircular ?? altoFoto;
+      let yTexto = caja.y + altoImagen + separacionFoto;
       const textos = impreso.flatMap((fila) => {
         const h = altoFilaEtiqueta(fila);
         const anchoFila = fila.reduce((total, imagen) => total + imagen.info.width, 0) +
@@ -285,7 +294,7 @@ export async function distribuirProductos(
       preparados.push({
         id: producto.id,
         nombre: producto.nombre,
-        foto: { x: caja.x + Math.floor((caja.w - anchoFoto) / 2), y: caja.y, w: anchoFoto, h: altoFoto },
+        foto: { x: caja.x + Math.floor((caja.w - anchoFoto) / 2), y: caja.y, w: anchoFoto, h: altoImagen },
         textos,
       });
     }

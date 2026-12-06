@@ -91,7 +91,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                         solicitud: pedido.fechaCreacion,
                         ubicacion: pedido.nombreUbicacionSnapshot,
                         acciones: <>
-                          {pedido.cantidadPromociones === 0 && <RecycleOrderLink pedidoId={pedido.id} />}
+                          <RecycleOrderLink pedidoId={pedido.id} estado={pedido.estado} />
                           {verPedido}
                           {fechaEntregaDefinitiva(pedido) && <OrderDeliveryImage pedidoId={pedido.id} />}
                         </>,

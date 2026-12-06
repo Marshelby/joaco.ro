@@ -10,8 +10,9 @@ import { obtenerClienteAdmin, obtenerClientesAdmin } from "@/lib/admin/clientes"
 import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, solicitudCabeEnRpc, totalLineaPedido, type LineaPedidoBorrador, type PedidoBorrador, type PresentacionPedido, type CrearPedidoAdministrativoParametros, type CrearPedidoAdministrativoResultado, type ConfirmarPedidoAdministrativoRespuesta } from "@/lib/admin/pedido-borrador";
 import { PAYMENT_INTENT_OPTIONS, esMetodoPagoPrevisto } from "@/lib/payment-intent";
 import { cotizarDespacho } from "@/lib/delivery-pricing";
+import { puedeReciclarPedido } from "@/lib/admin/pedido-reciclaje";
 import { ROUTES } from "@/config/routes";
-import { obtenerPedidoAdmin, pedidoTienePromociones } from "@/lib/admin/pedidos";
+import { obtenerPedidoAdmin } from "@/lib/admin/pedidos";
 
 import { exigirSesionAdminPromociones, listarPromociones, obtenerDetallePromocion, obtenerFotosComponentesPromocion, proyectoSupabasePromociones } from "@/lib/admin/promociones";
 import { fichaPromocionPedido, referenciaPromocionPedido, solicitudPromocionPedido, type FichaPromocionPedido, type ReferenciaPromocionPedido, type TarjetaPromocionPedido } from "@/lib/admin/pedido-promociones";
@@ -49,6 +50,7 @@ const edicionPedidoRecibido = z.strictObject({
       totalOriginal: importe, totalFinal: importe, motivoAjuste: z.string().max(1000).nullable(),
     }),
   ])).max(100),
+  promociones: z.array(solicitudPromocionPedido.extend({ grupoId: z.uuid().nullable() })).max(100).optional(),
   subtotal: importe, costoEntrega: importe, total: importe,
 });
 export type EdicionPedidoRecibido = z.infer<typeof edicionPedidoRecibido>;
@@ -247,45 +249,78 @@ export async function cargarPedidoParaReciclar(id: string) {
   const { data: pedido, error } = await db.from("pedidos")
     .select("cliente_id,direccion_cliente_id,estado")
     .eq("id", pedidoId).single();
-  if (error || !pedido || !["entregado", "entrega_fallida"].includes(pedido.estado)) {
+  if (error || !pedido || !puedeReciclarPedido(pedido.estado)) {
     throw new Error("Solo puedes reciclar pedidos entregados o no entregados disponibles.");
   }
-  if (await pedidoTienePromociones(db, pedidoId)) {
-    throw new Error("El reciclaje de pedidos con promociones todavía no está disponible.");
+  const [inicial, catalogo, detalle, resultadoItems] = await Promise.all([
+    cargarClientePedido(pedido.cliente_id),
+    leerCatalogoPedido(),
+    obtenerPedidoAdmin(pedidoId, true),
+    db.from("items_pedido")
+      .select("id,producto_id,presentacion_producto_id,cantidad,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,precio_final_unitario_snapshot,total_linea")
+      .eq("pedido_id", pedidoId).is("pedido_promocion_id", null).order("id").range(0, 100),
+  ]);
+  const { data: items, error: errorItems } = resultadoItems;
+  const historicas = detalle?.productosComerciales.promociones;
+  if (errorItems || !items || !detalle || !historicas || items.length !== detalle.productosComerciales.normales.length
+    || items.length + historicas.length < 1 || items.length + historicas.length > 100) {
+    throw new Error("No fue posible precargar el pedido completo dentro del límite de 100 líneas y grupos.");
   }
-  const inicial = await cargarClientePedido(pedido.cliente_id);
+
+  const versiones = new Map<string, string>();
+  const versionIds = [...new Set(historicas.map((grupo) => grupo.versionId))];
+  if (versionIds.length) {
+    const dbPromociones = await exigirSesionAdminPromociones();
+    const { data, error } = await dbPromociones.from("promocion_versiones")
+      .select("id,promocion_id").in("id", versionIds);
+    if (error || !data || data.length !== versionIds.length) throw new Error("No fue posible recuperar todas las versiones promocionales del pedido.");
+    for (const version of data) versiones.set(version.id, version.promocion_id);
+  }
+  const fichas = new Map<string, FichaPromocionPedido>();
+  for (let inicio = 0; inicio < versionIds.length; inicio += 8) {
+    await Promise.all(versionIds.slice(inicio, inicio + 8).map(async (versionId) => {
+      const ficha = await leerPromocionPedido(versiones.get(versionId)!, versionId, false);
+      if (!ficha) throw new Error("No fue posible recuperar la composición de una versión promocional histórica.");
+      fichas.set(versionId, fichaPromocionPedido.parse({ ...ficha, rutaImagen: null }));
+    }));
+  }
+  const promociones = historicas.map((grupo) => ({
+    ...fichas.get(grupo.versionId)!, id: grupo.id, unidades: grupo.unidades,
+  }));
+  const importesPromocionales = Object.fromEntries(historicas.map((grupo) => [grupo.id, {
+    precio: String(grupo.precioPack), subtotal: String(grupo.subtotal), unidades: grupo.unidades, numeroVersion: grupo.numeroVersion,
+  }]));
   const ubicacionId = inicial.ubicaciones.find(u => u.id === pedido.direccion_cliente_id)?.id;
   const advertencias: string[] = [];
   if (!ubicacionId) advertencias.push("La dirección original ya no es una ubicación comercial activa. Selecciona una dirección vigente en el paso 1.");
-  const catalogo = ubicacionId ? await cargarCatalogoPedido(inicial.cliente.id, ubicacionId) : [];
-  // El creador admite como máximo 100 líneas; detectar excesos sin truncarlos.
-  const { data: items, error: errorItems } = await db.from("items_pedido")
-    .select("id,producto_id,presentacion_producto_id,cantidad,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot")
-    .eq("pedido_id", pedidoId).order("id").range(0, 100);
-  if (errorItems || !items?.length || items.length > 100) throw new Error("No fue posible recuperar todas las líneas del pedido original.");
+  const importesNormales: Record<string, { precio: number; total: number; cantidad: number }> = {};
   const lineas: LineaPedidoBorrador[] = [];
   const ids = new Set<string>();
   for (const item of items) {
-    const actual = catalogo.find(p => p.productoId === item.producto_id && p.presentacionId === item.presentacion_producto_id);
+    const actual = catalogo.find(p => p.productoId === item.producto_id && p.presentacionId === item.presentacion_producto_id && !ids.has(p.presentacionId));
     // Conservar las líneas no disponibles para revisión explícita; nunca sustituir
     // por nombre ni omitir productos silenciosamente. No se copian precios antiguos.
     const presentacion = actual ?? {
-      productoId: item.producto_id ?? item.id, presentacionId: item.presentacion_producto_id ?? item.id,
+      productoId: item.producto_id ?? item.id, presentacionId: item.presentacion_producto_id && !ids.has(item.presentacion_producto_id) ? item.presentacion_producto_id : item.id,
       nombre: item.nombre_producto_snapshot, presentacionNombre: item.nombre_presentacion_snapshot ?? "Presentación sin referencia vigente",
       unidad: item.unidad_snapshot, cantidadPresentacion: 0, precioFinalReferencia: 0,
     };
     const cantidad = String(item.cantidad);
     const total = actual ? totalLineaPedido(actual, cantidad, actual.precioFinalReferencia) : null;
-    if (total === null || ids.has(presentacion.presentacionId)) advertencias.push(`${presentacion.nombre}: revisa la presentación y cantidad en el paso 2; no tienen una selección vigente válida.`);
+    if (total === null) advertencias.push(`${presentacion.nombre}: revisa la presentación y cantidad en el paso 2; no tienen una selección vigente válida.`);
     ids.add(presentacion.presentacionId);
+    importesNormales[presentacion.presentacionId] = {
+      precio: Number(item.precio_final_unitario_snapshot), total: Number(item.total_linea), cantidad: Number(item.cantidad),
+    };
     lineas.push({ presentacion, cantidad, precioReferencia: presentacion.precioFinalReferencia, totalFinal: total === null ? "" : String(total), motivoAjuste: "" });
   }
   const ubicacion = inicial.ubicaciones.find(u => u.id === ubicacionId);
   const direccionValida = ubicacion && [ubicacion.nombre_ubicacion, ubicacion.nombre, ubicacion.direccion].some(v => v?.trim())
     && ubicacion.latitud !== null && Number.isFinite(ubicacion.latitud) && Math.abs(ubicacion.latitud) <= 90
     && ubicacion.longitud !== null && Number.isFinite(ubicacion.longitud) && Math.abs(ubicacion.longitud) <= 180;
-  const pasoInicial: 0 | 1 | 2 = !direccionValida ? 0 : advertencias.length ? 1 : 2;
-  return { inicial, ubicacionId: ubicacionId ?? "", catalogo, lineas, advertencias, pasoInicial };
+  const pasoInicial: 0 | 1 | 2 = !direccionValida ? 0 : (advertencias.length || promociones.length) ? 1 : 2;
+  return { inicial, ubicacionId: ubicacionId ?? "", catalogo, lineas, advertencias, pasoInicial, promociones,
+    importesNormales, importesPromocionales, fechaOriginal: detalle.fechaEntrega, totalPedidoOriginal: detalle.total };
 }
 
 export async function cargarPedidoParaAceptar(id: string) {
@@ -327,9 +362,6 @@ export async function cargarPedidoParaAceptar(id: string) {
       ...item, referencia: { ...item.referencia, totalOriginal: String(item.referencia.totalOriginal) },
     })),
   }));
-  const subtotalPromocional = promociones.reduce((total, grupo) =>
-    grupo.componentes.reduce((subtotal, item) => subtotal + item.totalLinea, total), 0);
-
   // Una dirección de checkout puede pertenecer al ámbito de cuenta.
   const ubicacionId = pedido.direccion_cliente_id ?? "";
   let inicial = cliente;
@@ -384,7 +416,7 @@ export async function cargarPedidoParaAceptar(id: string) {
       clienteNombre: String(pedido.nombre_cliente_snapshot),
       ubicacionResumen: [pedido.nombre_ubicacion_snapshot, pedido.direccion_snapshot, pedido.comuna_snapshot, pedido.region_snapshot].filter(Boolean).join(" · "),
       lineas: referencias.map((linea) => linea.original),
-      promociones, subtotalPromocional,
+      promociones,
       subtotal: Number(pedido.subtotal), costoEntrega: Number(pedido.costo_entrega),
       descuento: Number(pedido.descuento), total: Number(pedido.total),
     },
@@ -422,7 +454,12 @@ export async function confirmarPedidoRecibido(id: string, version: string, cambi
       throw new Error("RESULTADO_ACEPTACION_INCIERTO");
     }
     const mensajes: Record<string, string> = {
-      PGRST202: "La aceptación requiere aplicar el SQL de la fase 09.3.1.",
+      PGRST202: "La aceptación requiere aplicar el SQL de la Fase 10.2.",
+      GRUPOS_PROMOCIONALES_INVALIDOS: "Revisa los grupos y las cantidades de packs del pedido.",
+      PROMOCION_VERSION_NO_ACTIVA_O_NO_PUBLICADA: "Para agregar o aumentar packs, la versión debe seguir activa. Revisa la selección en Productos y cantidades.",
+      PROMOCION_COMPONENTE_NO_DISPONIBLE: "Un componente ya no está disponible en las condiciones de la versión. Revisa la selección de packs.",
+      PROMOCION_CANTIDAD_EXPANDIDA_FUERA_DE_RANGO: "La cantidad de packs supera el rango permitido para uno de los componentes.",
+      PROMOCION_TOTAL_ORIGINAL_FUERA_DE_RANGO: "El total original de un grupo promocional supera el máximo permitido.",
       COMPONENTE_PROMOCIONAL_PROTEGIDO: "Los componentes históricos de las promociones están protegidos.",
       REGIMEN_PROMOCIONAL_NO_COMPATIBLE: "El pedido promocional requiere el régimen entrega_v1.",
       TOTAL_PACTADO_PROMOCIONAL_INCONSISTENTE: "El subtotal del pedido promocional requiere revisión.",
@@ -485,10 +522,10 @@ export async function cargarPromocionesPedido(): Promise<TarjetaPromocionPedido[
   });
 }
 
-async function leerPromocionPedido(id: string, versionId: string) {
+async function leerPromocionPedido(id: string, versionId: string, exigirActiva = true) {
   const detalle = await obtenerDetallePromocion(id, versionId);
   const version = detalle?.version;
-  if (!detalle || detalle.activaId !== versionId || version?.id !== versionId || !version.publicadaEn || !version.resumen) return null;
+  if (!detalle || (exigirActiva && detalle.activaId !== versionId) || version?.id !== versionId || !version.publicadaEn || !version.resumen) return null;
   return {
     promocionId: id, promocionVersionId: versionId, nombre: version.nombre,
     precio: version.resumen.total_promocional_clp, original: version.resumen.total_original_clp,

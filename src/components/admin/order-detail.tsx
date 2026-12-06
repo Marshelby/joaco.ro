@@ -118,7 +118,7 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
       </header>
       <div className="flex flex-wrap items-start gap-2">
         {pedido.clienteId ? <OrderCustomerLink href={ROUTES.adminCustomer(pedido.clienteId)} variant="secondary">Ver cliente</OrderCustomerLink> : <span className="text-sm text-muted-foreground">Cliente titular no registrado</span>}
-        {pedido.estado === "entregado" && promociones.length === 0 ? <RecycleOrderLink pedidoId={pedido.id} /> : null}
+        {pedido.estado === "entregado" ? <RecycleOrderLink pedidoId={pedido.id} estado={pedido.estado} /> : null}
         {guia && <OrderDeliveryImage guia={guia} />}
         {pedido.estado === "recibido" ? <OrderAcceptAction pedidoId={pedido.id}
           editable={aceptarEditable}

@@ -62,7 +62,7 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
       <DeliveryResult vistaRuta={rutaMultiple} tipo={datos.tipo} cliente={pedido.nombreClienteSnapshot} numero={pedido.numeroPedido} parada={numeroPreparacion} importe={importe}>
         <DeliveryOrderResultDetails vistaRuta={rutaMultiple} pedido={pedido} datos={datos} contabilidad={contabilidad}>
           <div className="flex flex-wrap gap-2">
-            {!soloPreparacion && <RecycleOrderLink pedidoId={pedido.id} />}
+            {!soloPreparacion && <RecycleOrderLink pedidoId={pedido.id} estado={pedido.estado} />}
             {rutaMultiple ? <RutasDetailLink tipo="pedido" id={pedido.id}>Ver pedido</RutasDetailLink>
               : <ActionLink href={ROUTES.adminOrder(pedido.id)} variant="secondary">Ver pedido</ActionLink>}
             {rutaMultiple && fechaEntregaDefinitiva(pedido) && <OrderDeliveryImage pedidoId={pedido.id} />}

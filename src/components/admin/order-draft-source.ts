@@ -1,3 +1,4 @@
+import { puedeReciclarPedido } from "@/lib/admin/pedido-reciclaje";
 import {
   cargarPromocionPedido, revalidarPromocionesPedido, cargarCatalogoPedido, cargarClientePedido, cargarFechasEntregaPedido,
   cargarPedidoParaAceptar, cargarPedidoParaReciclar, consultarRevisionPedidoAsistente,
@@ -37,20 +38,14 @@ export async function precargarPedido(origen: OrigenPedido): Promise<PrecargaPed
       paso: 0, titulo: "Crear pedido", avisos: [] };
   }
   if (origen.reciclar !== undefined) {
-    try {
-      if (typeof origen.reciclar !== "string") throw new Error();
-      const id = origen.reciclar;
-      const revision = await consultarRevisionPedidoAsistente(id);
-      const reciclado = await cargarPedidoParaReciclar(id);
-      const vigente = await consultarRevisionPedidoAsistente(id);
-      if (vigente.version !== revision.version || vigente.estado !== revision.estado) throw new Error();
-      return { formulario: { inicial: reciclado.inicial, reciclado }, paso: reciclado.pasoInicial,
-        titulo: "Reciclar pedido", avisos: reciclado.advertencias, reciclado: { id, version: revision.version } };
-    } catch {
-      return { formulario: { inicial: null }, paso: 0, titulo: "Reciclar pedido", avisos: [
-        "No fue posible precargar el pedido. Verifica que sea entregado o no entregado y que tenga un cliente activo y referencias accesibles. Puedes preparar un pedido manualmente.",
-      ] };
-    }
+    if (typeof origen.reciclar !== "string") throw new Error("El enlace de reciclaje es inválido.");
+    const id = origen.reciclar;
+    const revision = await consultarRevisionPedidoAsistente(id);
+    const reciclado = await cargarPedidoParaReciclar(id);
+    const vigente = await consultarRevisionPedidoAsistente(id);
+    if (vigente.version !== revision.version || vigente.estado !== revision.estado) throw new Error("El pedido cambió durante la precarga. Reintenta.");
+    return { formulario: { inicial: reciclado.inicial, reciclado }, paso: reciclado.pasoInicial,
+      titulo: "Reciclar pedido", avisos: reciclado.advertencias, reciclado: { id, version: revision.version } };
   }
   if (origen.cliente !== undefined) {
     try {
@@ -76,9 +71,12 @@ export async function validarOrigenPedido(origen: OrigenPedido, precarga: Precar
     await cargarPosibleParaPedido(origen.id, origen.version).catch(() => {
       throw new Error("La solicitud original cambió o dejó de estar disponible. Abre su versión vigente para iniciar otro borrador.");
     });
-  } else if (precarga.reciclado) {
+  } else if (origen.tipo === "nuevo" && origen.reciclar !== undefined) {
+    if (!precarga.reciclado || !precarga.formulario.reciclado?.promociones) {
+      throw new Error("Cierra este borrador de reciclaje y vuelve a abrir el pedido original para cargar todas sus referencias.");
+    }
     const revision = await consultarRevisionPedidoAsistente(precarga.reciclado.id);
-    if (!["entregado", "entrega_fallida"].includes(revision.estado) || revision.version !== precarga.reciclado.version) {
+    if (!puedeReciclarPedido(revision.estado) || revision.version !== precarga.reciclado.version) {
       throw new Error("El pedido original cambió o dejó de estar disponible para reciclar.");
     }
   }

@@ -8,15 +8,16 @@ import { OrderDeliverySelection } from "@/components/admin/order-delivery-select
 import { Trash2 } from "lucide-react";
 import { CatalogImage } from "@/components/media/catalog-image";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cargarCatalogoPedido, type cargarPedidoParaAceptar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
+import { cargarCatalogoPedido, type cargarPedidoParaAceptar, type cargarPedidoParaReciclar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
 import { adjustCartQuantity, formatCartQuantity, getCartQuantityMinimum, isFractionalKgItem, isValidCartQuantity } from "@/lib/cart-quantity";
 import { cotizarDespacho } from "@/lib/delivery-pricing";
 import { formatCLP } from "@/lib/formatters";
 import { buttonVariants } from "@/components/ui/button";
 
 import { OrderPromotionGroup, OrderPromotionSelection } from "./order-promotion-selection";
+import { ajustarPacksHistoricos } from "@/lib/admin/pedido-promociones-historicas";
 import { OrderHistoricalPromotion } from "./order-historical-promotions";
-import { subtotalPromociones, type GrupoPromocionPedido } from "@/lib/admin/pedido-promociones";
+import { MAX_UNIDADES_PROMOCION, importesPromocion, subtotalPromociones, type GrupoPromocionPedido } from "@/lib/admin/pedido-promociones";
 import { IMPORTE_MAXIMO_PEDIDO, crearBorradorPrecios, leerAjusteTotalLinea, leerPrecioPedido, totalLineaPedido, type LineaPedidoBorrador } from "@/lib/admin/pedido-borrador";
 type Presentacion = Awaited<ReturnType<typeof cargarCatalogoPedido>>[number];
 type Linea = LineaPedidoBorrador & { totalManual: boolean };
@@ -34,8 +35,9 @@ function MiniaturaProducto({ ruta }: { ruta?: string }) {
 type Aceptacion = Awaited<ReturnType<typeof cargarPedidoParaAceptar>>;
 type Precarga = Pick<Aceptacion, "inicial" | "ubicacionId" | "lineas"> & { catalogo: Presentacion[] | null };
 
-export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicacion, clienteNombre, ubicacionResumen, inicial, aceptacion, ubicacionModificada, referenciasEntrega, ubicacionValida, fechaSolicitada, promocionesIniciales }: {
+export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicacion, clienteNombre, ubicacionResumen, inicial, aceptacion, ubicacionModificada, referenciasEntrega, ubicacionValida, fechaSolicitada, promocionesIniciales, reciclado }: {
   promocionesIniciales?: GrupoPromocionPedido[];
+  reciclado?: Awaited<ReturnType<typeof cargarPedidoParaReciclar>> | null;
   fechaSolicitada?: string;
   inicial?: Precarga | null;
   aceptacion?: Aceptacion;
@@ -58,14 +60,27 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
     };
   }));
   const [promociones, setPromociones] = useOrderDraftField<GrupoPromocionPedido[]>("productos.promociones", promocionesIniciales ?? []);
+  const [packsHistoricos, setPacksHistoricos] = useOrderDraftField<Record<string, string | null>>("productos.packsHistoricos", {});
+  const historicas = aceptacion?.entrega.promociones ?? [];
+  const seleccionHistorica = historicas.flatMap((grupo) => {
+    const valor = packsHistoricos[grupo.id];
+    return valor === null ? [] : [{ grupo, valor: valor ?? String(grupo.unidades) }];
+  });
+  const promocionesModificadas = promociones.length > 0 || seleccionHistorica.length !== historicas.length
+    || seleccionHistorica.some(({ grupo, valor }) => !/^\d+$/.test(valor) || Number(valor) !== grupo.unidades);
+  const historicasEditadas = seleccionHistorica.map(({ grupo, valor }) =>
+    ajustarPacksHistoricos(grupo, /^\d+$/.test(valor) ? Number(valor) : NaN));
+  const historicasValidas = historicasEditadas.every((grupo) => grupo !== null);
+  const vistaHistoricas = historicasEditadas.filter((grupo) => grupo !== null);
   const [mostrarPromociones, setMostrarPromociones] = useState(Boolean(promociones.length));
   const [erroresPromociones, setErroresPromociones] = useState<Record<string, string>>({});
   const [gruposSinValidar, setGruposSinValidar] = useState<string[]>([]);
   const validarAlAbrir = useRef(promociones);
   const validarIniciales = restaurado || Boolean(promocionesIniciales?.length);
   const [validandoPromociones, setValidandoPromociones] = useState(validarIniciales && promociones.length > 0);
+  const [reemplazoId, setReemplazoId] = useState<string | null>(null);
   const [revisionPromociones, setRevisionPromociones] = useState(0);
-  const cantidadLineas = lineas.length + promociones.length;
+  const cantidadLineas = lineas.length + promociones.length + seleccionHistorica.length;
   const cantidadLineasActual = useRef(cantidadLineas);
   useLayoutEffect(() => { cantidadLineasActual.current = cantidadLineas; }, [cantidadLineas]);
 
@@ -173,14 +188,17 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
     return { ...linea, actual, historica, conservada, totalOriginal, itemCantidad, cantidadNormalizada, referenciaDesactualizada };
   });
   const valida = (linea: typeof resueltas[number]) => linea.totalOriginal !== null;
-  const historicas = aceptacion?.entrega.promociones ?? [];
-  const importePromociones = aceptacion ? (aceptacion.entrega.subtotalPromocional ?? 0)
-    : subtotalPromociones(promociones, IMPORTE_MAXIMO_PEDIDO);
+  const importeNuevas = subtotalPromociones(promociones, IMPORTE_MAXIMO_PEDIDO);
+  const importeHistoricas = vistaHistoricas.reduce((total, grupo) =>
+    total + grupo.componentes.reduce((subtotal, item) => subtotal + item.totalLinea, 0), 0);
+  const importePromociones = historicasValidas && importeNuevas !== null
+    && Number.isSafeInteger(importeHistoricas + importeNuevas)
+    && importeHistoricas + importeNuevas <= IMPORTE_MAXIMO_PEDIDO ? importeHistoricas + importeNuevas : null;
   const errorValidacion = promociones.some((grupo) => gruposSinValidar.includes(grupo.id));
   const promocionesVigentes = !promociones.length || (!validandoPromociones && !errorValidacion
     && promociones.every((grupo) => !erroresPromociones[grupo.id]));
   const validas = (aceptacion ? ubicacionValida : ubicacionValida && (!lineas.length || listo))
-    && (cantidadLineas > 0 || historicas.length > 0) && cantidadLineas <= 100 && resueltas.every(valida)
+    && cantidadLineas > 0 && cantidadLineas <= 100 && resueltas.every(valida)
     && promocionesVigentes && importePromociones !== null;
   const subtotal = resueltas.reduce((total, linea) => total + (linea.totalOriginal ?? 0), importePromociones ?? 0);
   const subtotalReferenciaValido = validas && Number.isSafeInteger(subtotal);
@@ -215,6 +233,12 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
     ? {
       ...referenciasEntrega, clienteNombre: clienteNombre ?? null, ubicacionResumen: ubicacionResumen ?? null,
       lineas: lineasEditadas, subtotal: subtotalEdicion,
+      ...(promocionesModificadas ? {
+        promociones: [
+          ...vistaHistoricas.map((grupo) => ({ grupoId: grupo.id, promocionVersionId: grupo.versionId, unidades: grupo.unidades })),
+          ...promociones.map((grupo) => ({ grupoId: null, promocionVersionId: grupo.promocionVersionId, unidades: grupo.unidades })),
+        ],
+      } : {}),
     } : null;
   const despacho = subtotalEdicion === aceptacion?.entrega.subtotal
     ? aceptacion?.entrega.costoEntrega ?? 0 : cotizarDespacho(subtotalEdicion ?? 0).costoEntrega;
@@ -249,8 +273,7 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
   useOrderStep(1, Boolean(subtotalReferenciaValido),
     !promocionesVigentes ? "Revisa las promociones guardadas para continuar."
       : !aceptacion && lineas.length && !listo ? (error || "Espera la validación del catálogo de productos.")
-        : aceptacion ? "Agrega al menos un producto y revisa que todas las cantidades e importes sean válidos."
-          : "Agrega productos o promociones y revisa las cantidades e importes del pedido.");
+        : "Agrega productos o promociones y revisa las cantidades e importes del pedido.");
   useOrderStep(2, Boolean(borrador || edicion),
     !aceptacion && sumaAplicada > IMPORTE_MAXIMO_PEDIDO ? "El subtotal supera el máximo admitido. Ajusta cantidades o precios."
       : "Revisa los precios en CLP y completa el motivo de cada ajuste antes de continuar.");
@@ -333,10 +356,36 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
       <h2 tabIndex={-1} id={`${seccion}-titulo`} className="text-xl font-semibold">
         {enPrecios ? "3. Precios" : "2. Productos y cantidades"}
       </h2>
-      {!cantidadLineas && !historicas.length ? <p className="text-sm text-muted-foreground">{aceptacion ? "Agrega al menos una presentación válida." : "Agrega un producto o una promoción."}</p> : null}
-      {historicas.length ? <ul aria-label="Promociones históricas" className="space-y-2">
-        {historicas.map((grupo) => <li key={grupo.id}><OrderHistoricalPromotion promocion={grupo} /></li>)}
+      {!cantidadLineas ? <p className="text-sm text-muted-foreground">Agrega un producto o una promoción.</p> : null}
+      {seleccionHistorica.length ? <ul aria-label="Promociones del pedido recibido" className="space-y-2">
+        {seleccionHistorica.map(({ grupo, valor }, indice) => <li key={grupo.id} className="space-y-2">
+          <OrderHistoricalPromotion promocion={historicasEditadas[indice] ?? grupo} />
+          {activo === 1 ? <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs">
+              <span className="block">Packs de {grupo.nombre}</span>
+              <input type="number" min={1} max={MAX_UNIDADES_PROMOCION} step={1} value={valor}
+                aria-invalid={historicasEditadas[indice] === null}
+                className={campoPrecio}
+                onChange={(event) => {
+                  const unidades = event.target.value;
+                  setPacksHistoricos((previos) => ({ ...previos, [grupo.id]: unidades }));
+                }} />
+            </label>
+            <button type="button" className={buttonVariants({ variant: "ghost", size: "sm" })}
+              onClick={() => setPacksHistoricos((previos) => ({ ...previos, [grupo.id]: null }))}>
+              Quitar {grupo.nombre}
+            </button>
+          </div> : null}
+          {historicasEditadas[indice] === null ? <p className="text-xs text-destructive">Revisa la cantidad y el importe de los packs.</p> : null}
+        </li>)}
       </ul> : null}
+      {activo === 1 ? historicas.filter((grupo) => packsHistoricos[grupo.id] === null).map((grupo) =>
+        <button key={grupo.id} type="button" className={buttonVariants({ variant: "outline", size: "sm" })}
+          disabled={cantidadLineas >= 100}
+          onClick={() => setPacksHistoricos((previos) => ({ ...previos, [grupo.id]: String(grupo.unidades) }))}>
+          Restablecer {grupo.nombre}
+        </button>
+      ) : null}
       {promociones.length ? <div className="space-y-2">
         {validandoPromociones ? <p role="status" className="text-xs">Verificando promociones guardadas…</p> : null}
         {errorValidacion ? <p role="alert" className="text-sm text-destructive">No se pudieron verificar las promociones guardadas.</p> : null}
@@ -346,13 +395,41 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
         }}>{errorValidacion ? "Reintentar validación" : "Verificar promociones del pedido"}</button> : null}
         {importePromociones === null ? <p role="alert" className="text-sm text-destructive">Las promociones superan el límite de importe o cantidad. Reduce las unidades o quita un grupo.</p> : null}
         <ul aria-label="Grupos promocionales" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] items-start gap-2">
-          {promociones.map((grupo) => <li key={grupo.id}>
-            <OrderPromotionGroup grupo={grupo}
-              error={erroresPromociones[grupo.id] ? `${erroresPromociones[grupo.id]} Quita este grupo y vuelve a elegir una oferta vigente si corresponde.` : undefined}
-              cambiarUnidades={erroresPromociones[grupo.id] ? undefined : (unidades) => setPromociones((previas) => previas.map((item) => item.id === grupo.id ? { ...item, unidades } : item))}
-              eliminar={() => setPromociones((previas) => previas.filter((item) => item.id !== grupo.id))}
-            />
-          </li>)}
+          {promociones.map((grupo) => {
+            const anterior = reciclado?.importesPromocionales?.[grupo.id];
+            const errorGrupo = erroresPromociones[grupo.id];
+            const diferencia = anterior ? importesPromocion(grupo).subtotal - BigInt(anterior.subtotal) : BigInt(0);
+            return <li key={grupo.id} className="space-y-2">
+              <OrderPromotionGroup grupo={grupo}
+                precioHistorico={Boolean(anterior && (errorGrupo || validandoPromociones || gruposSinValidar.includes(grupo.id)))}
+                error={errorGrupo ? `${errorGrupo} ${anterior ? "Elige una versión vigente o retira este grupo para continuar." : "Quita este grupo y vuelve a elegir una oferta vigente si corresponde."}` : undefined}
+                cambiarUnidades={errorGrupo ? undefined : (unidades) => setPromociones((previas) => previas.map((item) => item.id === grupo.id ? { ...item, unidades } : item))}
+                eliminar={() => {
+                  setPromociones((previas) => previas.filter((item) => item.id !== grupo.id));
+                  if (reemplazoId === grupo.id) setReemplazoId(null);
+                }}
+              />
+              {anterior ? <p className="text-xs text-muted-foreground">
+                Pedido original · Versión {anterior.numeroVersion} · {anterior.unidades} packs · {formatCLP(BigInt(anterior.precio))} por pack · {formatCLP(BigInt(anterior.subtotal))} subtotal
+                {!errorGrupo && !validandoPromociones && !gruposSinValidar.includes(grupo.id) && diferencia !== BigInt(0) ? <> · Diferencia de subtotal {diferencia > BigInt(0) ? "+" : ""}{formatCLP(diferencia)}</> : null}
+              </p> : null}
+              {anterior && activo === 1 && errorGrupo && !validandoPromociones ? <>
+                <button type="button" className={buttonVariants({ variant: "outline", size: "sm" })}
+                  aria-expanded={reemplazoId === grupo.id}
+                  onClick={() => setReemplazoId(reemplazoId === grupo.id ? null : grupo.id)}>
+                  {reemplazoId === grupo.id ? "Cerrar selección" : "Sustituir por una versión vigente"}
+                </button>
+                {reemplazoId === grupo.id ? <OrderPromotionSelection limite={false} unidadesSustitucion={grupo.unidades}
+                  alAgregar={(ficha) => {
+                    setPromociones((previas) => previas.map((item) => item.id === grupo.id ? { ...ficha, id: grupo.id } : item));
+                    setErroresPromociones((previos) => ({ ...previos, [grupo.id]: "" }));
+                    setGruposSinValidar((previos) => previos.filter((id) => id !== grupo.id));
+                    setReemplazoId(null);
+                    return true;
+                  }} /> : null}
+              </> : null}
+            </li>;
+          })}
         </ul>
         {enPrecios ? <p className="text-xs text-muted-foreground">Cada pack conserva el precio de su versión publicada.</p> : null}
       </div> : null}
@@ -366,6 +443,8 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
           const original = linea.totalOriginal;
           const ajustada = precio !== null && original !== null && precio !== original;
           const total = original === null ? null : precio;
+          const anterior = reciclado?.importesNormales?.[id];
+          const diferencia = anterior && total !== null ? total - anterior.total : 0;
 
           return <li key={id} className="min-w-0 rounded-lg border border-border bg-muted/30 p-2.5 text-sm">
             <div className="flex flex-wrap items-start gap-2">
@@ -375,6 +454,10 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
                 <p className="text-xs text-muted-foreground">{item.presentacionNombre} · {item.cantidadPresentacion || ""} {item.unidad}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{linea.historica ? `Precio unitario guardado: ${formatCLP(item.precioFinalReferencia)}` : linea.actual ? `Precio vigente: ${formatCLP(item.precioFinalReferencia)}` : "Pendiente de validar disponibilidad y precio vigente."}</p>
                 <p className="mt-0.5 text-xs font-semibold tabular-nums">Total de referencia: {original !== null ? formatCLP(original) : "Pendiente"}</p>
+                {anterior ? <p className="text-xs text-muted-foreground">
+                  Pedido original · Cantidad {anterior.cantidad} · {formatCLP(anterior.precio)} unitario · {formatCLP(anterior.total)} total
+                  {diferencia ? <> · Diferencia de total {diferencia > 0 ? "+" : ""}{formatCLP(diferencia)}</> : null}
+                </p> : null}
               </div>
               <div className="ml-auto flex shrink-0 items-start gap-1">
                 <div>
@@ -448,17 +531,15 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
       </ul>
       {enPrecios && lineas.length > 0 ? <p className="text-xs text-muted-foreground">Cada ajuste requiere un motivo. Al cambiar la cantidad, se recalcula la referencia y se conservan los totales ajustados.</p> : null}
       {enPrecios && !validas ? <p role="status" className="text-sm">Completa cliente, ubicación, productos y cantidades válidas para continuar.</p> : null}
-      {!aceptacion ? <>
-        {activo === 1 ? <div role="group" aria-label="Catálogo del pedido" className="flex flex-wrap gap-1 rounded-lg bg-muted/50 p-1">
-          <button type="button" className={buttonVariants({ variant: mostrarPromociones ? "ghost" : "secondary", size: "sm" })}
-            aria-pressed={!mostrarPromociones} onClick={() => setMostrarPromociones(false)}>Productos</button>
-          <button type="button" className={buttonVariants({ variant: mostrarPromociones ? "secondary" : "ghost", size: "sm" })}
-            aria-pressed={mostrarPromociones} onClick={() => setMostrarPromociones(true)}>Promociones activas</button>
-        </div> : null}
-        <div hidden={activo !== 1 || mostrarPromociones}>{activo === 1 ? controlesProductos : null}</div>
-        {activo === 1 && mostrarPromociones
-          ? <OrderPromotionSelection alAgregar={agregarPromocion} limite={cantidadLineas >= 100} /> : null}
-      </> : activo === 1 ? controlesProductos : null}
+      {activo === 1 ? <div role="group" aria-label="Catálogo del pedido" className="flex flex-wrap gap-1 rounded-lg bg-muted/50 p-1">
+        <button type="button" className={buttonVariants({ variant: mostrarPromociones ? "ghost" : "secondary", size: "sm" })}
+          aria-pressed={!mostrarPromociones} onClick={() => setMostrarPromociones(false)}>Productos</button>
+        <button type="button" className={buttonVariants({ variant: mostrarPromociones ? "secondary" : "ghost", size: "sm" })}
+          aria-pressed={mostrarPromociones} onClick={() => setMostrarPromociones(true)}>Promociones activas</button>
+      </div> : null}
+      <div hidden={activo !== 1 || mostrarPromociones}>{activo === 1 ? controlesProductos : null}</div>
+      {activo === 1 && mostrarPromociones
+        ? <OrderPromotionSelection alAgregar={agregarPromocion} limite={cantidadLineas >= 100} /> : null}
       <div className="rounded-lg border border-border bg-primary/5 px-3 py-2">
         {enPrecios ?
           <p className="font-semibold tabular-nums" aria-live="polite">Subtotal aplicado: {subtotalEdicion !== null ? formatCLP(subtotalEdicion) : "Pendiente de importes válidos dentro del rango seguro"}</p>
@@ -468,8 +549,10 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
     <OrderDeliverySelection
       referenciaUbicacion={referenciaUbicacion}
       fechaInicial={fechaSolicitada}
+      fechaOriginalReciclaje={reciclado?.fechaOriginal}
+      totalPedidoOriginal={reciclado?.totalPedidoOriginal}
       aceptacion={aceptacion?.entrega}
-      modificado={ubicacionModificada || lineasModificadas}
+      modificado={ubicacionModificada || lineasModificadas || promocionesModificadas}
       edicion={edicion}
       despachoEditado={despacho}
       resumenLineas={aceptacion ? resueltas.map((linea) => ({
@@ -483,6 +566,9 @@ export function OrderProductSelection({ clienteId, ubicacionId, referenciaUbicac
       })) : undefined}
       precios={borrador}
       promociones={promociones}
+      registrarErroresPromociones={(errores) =>
+        setErroresPromociones(Object.fromEntries(errores.map(({ id, mensaje }) => [id, mensaje])))}
+      historicasEditadas={vistaHistoricas}
       avisoPromociones={!promocionesVigentes && !validandoPromociones ? "Revisa las promociones del paso 2. El borrador conserva la selección guardada." : undefined}
       lineas={lineas}
       catalogo={items}

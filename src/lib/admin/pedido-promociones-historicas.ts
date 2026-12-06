@@ -1,3 +1,4 @@
+import { MAX_UNIDADES_PROMOCION } from "@/lib/admin/pedido-promociones";
 import { hasQuantityPrecision } from "@/lib/cart-quantity";
 import type { ItemPedidoAdmin } from "@/lib/admin/pedidos";
 import type { ModoCantidadSnapshot } from "@/lib/order-preparation";
@@ -75,4 +76,36 @@ export function prorratearAsignacionPromocional(asignado: string | number, solic
   const unidades = BigInt(Math.round(cantidad * 1000));
   const dos = BigInt(2);
   return (dos * unidades * BigInt(asignado) + base) / (dos * base);
+}
+
+export function ajustarPacksHistoricos<Componente extends {
+  cantidad: number;
+  totalLinea: number;
+  referencia: { totalOriginal: string };
+}>(grupo: Omit<PromocionHistoricaPedido<Componente>, "subtotal" | "precioPack" | "ahorro"> & {
+  subtotal: string;
+  precioPack: string;
+  ahorro: string;
+}, unidades: number) {
+  if (unidades === grupo.unidades) return grupo;
+  if (!Number.isSafeInteger(unidades) || unidades < 1 || unidades > MAX_UNIDADES_PROMOCION) return null;
+  const base = BigInt(grupo.unidades);
+  const packs = BigInt(unidades);
+  const escalar = (importe: string | number) => BigInt(importe) / base * packs;
+  const subtotal = escalar(grupo.subtotal);
+  const ahorro = escalar(grupo.ahorro);
+  if (subtotal + ahorro > BigInt("9223372036854775807") || subtotal > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+
+  const componentes = [];
+  for (const item of grupo.componentes) {
+    const cantidad = escalar(Math.round(item.cantidad * 1000));
+    if (cantidad < BigInt(1) || cantidad > BigInt("999999999999")) return null;
+    componentes.push({
+      ...item,
+      cantidad: Number(cantidad) / 1000,
+      totalLinea: Number(escalar(item.totalLinea)),
+      referencia: { ...item.referencia, totalOriginal: String(escalar(item.referencia.totalOriginal)) },
+    });
+  }
+  return { ...grupo, unidades, subtotal: String(subtotal), ahorro: String(ahorro), componentes };
 }

@@ -10,11 +10,13 @@ import {
   cantidadComponentePromocion, importesPromocion, subtotalPromociones,
   type GrupoPromocionPedido, type TarjetaPromocionPedido,
 } from "@/lib/admin/pedido-promociones";
+import { validarPromocionesGuardadas } from "./order-draft-source";
 import { dineroPromocion } from "@/lib/admin/promociones-modelo";
 
-export function OrderPromotionSelection({ alAgregar, limite }: {
+export function OrderPromotionSelection({ alAgregar, limite, unidadesSustitucion }: {
   alAgregar: (grupo: GrupoPromocionPedido) => boolean;
   limite: boolean;
+  unidadesSustitucion?: number;
 }) {
   const [catalogo, setCatalogo] = useState<TarjetaPromocionPedido[] | null>(null);
   const [busqueda, setBusqueda] = useState("");
@@ -51,10 +53,18 @@ export function OrderPromotionSelection({ alAgregar, limite }: {
         setMensaje({ error: true, texto: "La oferta cambió. Actualiza el catálogo y vuelve a elegirla." });
         return;
       }
-      const grupo = { ...ficha, id: crypto.randomUUID(), unidades: 1 };
+      const grupo = { ...ficha, id: crypto.randomUUID(), unidades: unidadesSustitucion ?? 1 };
       if (subtotalPromociones([grupo], IMPORTE_MAXIMO_PEDIDO) === null) {
-        setMensaje({ error: true, texto: "El importe o la composición de este pack supera el límite admitido." });
+        setMensaje({ error: true, texto: "El importe o la composición supera el límite admitido para esa cantidad de packs." });
         return;
+      }
+      if (unidadesSustitucion !== undefined) {
+        const [error] = await validarPromocionesGuardadas([grupo]);
+        if (!activo.current) return;
+        if (error) {
+          setMensaje({ error: true, texto: error.mensaje });
+          return;
+        }
       }
       if (!alAgregar(grupo)) {
         setMensaje({ error: true, texto: "Alcanzaste el máximo de 100 líneas y grupos." });
@@ -72,6 +82,7 @@ export function OrderPromotionSelection({ alAgregar, limite }: {
   const termino = busqueda.trim().toLocaleLowerCase("es-CL");
   const resultados = catalogo?.filter((item) => item.nombre.toLocaleLowerCase("es-CL").includes(termino));
   return <div className="space-y-2">
+    {unidadesSustitucion !== undefined ? <p className="text-sm">Elige la versión para conservar {unidadesSustitucion} {unidadesSustitucion === 1 ? "pack" : "packs"}.</p> : null}
     <div className="flex flex-wrap items-end justify-between gap-2">
       <label className="min-w-0 flex-1 text-sm font-medium">Buscar promoción
         <input type="search" value={busqueda} onChange={(event) => setBusqueda(event.target.value)}
@@ -91,7 +102,7 @@ export function OrderPromotionSelection({ alAgregar, limite }: {
     {resultados?.length ? <div role="region" aria-label="Promociones activas" tabIndex={0}
       className="grid max-h-64 gap-2 overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/30 p-2 sm:grid-cols-2 lg:grid-cols-3">
       {resultados.map((item) => <button type="button" key={item.promocionVersionId} disabled={limite || Boolean(cargando)}
-        aria-label={`Agregar ${item.nombre} por ${dineroPromocion(item.precio)}`}
+        aria-label={`${unidadesSustitucion === undefined ? "Agregar" : "Sustituir por"} ${item.nombre} por ${dineroPromocion(item.precio)} por pack`}
         onClick={() => void agregar(item)}
         className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card p-2 text-left text-sm hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60">
         <span className="relative size-11 shrink-0 overflow-hidden rounded-md bg-muted">
@@ -111,9 +122,10 @@ export function OrderPromotionSelection({ alAgregar, limite }: {
   </div>;
 }
 
-export function OrderPromotionGroup({ grupo, error, cambiarUnidades, eliminar }: {
+export function OrderPromotionGroup({ grupo, error, cambiarUnidades, eliminar, precioHistorico = false }: {
   grupo: GrupoPromocionPedido;
   error?: string;
+  precioHistorico?: boolean;
   cambiarUnidades?: (unidades: number) => void;
   eliminar?: () => void;
 }) {
@@ -123,7 +135,7 @@ export function OrderPromotionGroup({ grupo, error, cambiarUnidades, eliminar }:
     <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
       <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="font-semibold">{grupo.nombre}</p>
-        <p className="text-xs text-muted-foreground">{grupo.unidades} {grupo.unidades === 1 ? "pack" : "packs"} · {dineroPromocion(grupo.precio)} por pack</p>
+        <p className="text-xs text-muted-foreground">{grupo.unidades} {grupo.unidades === 1 ? "pack" : "packs"} · {dineroPromocion(grupo.precio)} por pack{precioHistorico ? " · Precio de la versión guardada" : ""}</p>
       </div>
       <div className="text-right tabular-nums">
         <p className="font-semibold text-primary">{dineroPromocion(subtotal.toString())}</p>

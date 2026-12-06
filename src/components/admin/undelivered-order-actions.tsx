@@ -57,7 +57,7 @@ export function UndeliveredOrderActions({ pedidoId, historico = false }: { pedid
   }
   const campo = "block w-full min-w-0 rounded-lg border border-input bg-background p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   return <div className="space-y-3">
-    <div className="flex flex-wrap gap-2"><RecycleOrderLink pedidoId={pedidoId} /><Button variant="outline" disabled={historico || pendiente || accion !== null} onClick={() => abrir("cancelar")}>Cancelar</Button></div>
+    <div className="flex flex-wrap gap-2"><RecycleOrderLink pedidoId={pedidoId} estado="entrega_fallida" /><Button variant="outline" disabled={historico || pendiente || accion !== null} onClick={() => abrir("cancelar")}>Cancelar</Button></div>
     {historico ? <p className="text-sm text-muted-foreground">Requiere revisar la evidencia del intento histórico antes de resolverlo.</p> : null}
     {accion ? <form onSubmit={(event) => { event.preventDefault(); enviar(new FormData(event.currentTarget)); }} className="max-w-xl space-y-3 rounded-xl border border-border bg-muted/30 p-3 sm:p-4" aria-busy={pendiente} aria-label="Cancelar pedido no entregado">
       <h3 className="text-sm font-semibold">Cancelar pedido</h3>

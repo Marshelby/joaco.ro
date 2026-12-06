@@ -234,7 +234,8 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
   </section>
     <OrderProductSelection
       inicial={precarga}
-      promocionesIniciales={promocionesIniciales}
+      reciclado={reciclado}
+      promocionesIniciales={reciclado?.promociones ?? promocionesIniciales}
       fechaSolicitada={solicitud?.fechaEntrega}
       aceptacion={aceptacion}
       ubicacionModificada={ubicacionModificada}

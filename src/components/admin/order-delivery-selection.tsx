@@ -18,13 +18,16 @@ import { buttonVariants } from "@/components/ui/button";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
 import type { GrupoPromocionPedido } from "@/lib/admin/pedido-promociones";
+import { ajustarPacksHistoricos } from "@/lib/admin/pedido-promociones-historicas";
 import { OrderHistoricalPromotion } from "./order-historical-promotions";
 import { OrderPromotionGroup } from "./order-promotion-selection";
 
 type Aceptacion = Awaited<ReturnType<typeof cargarPedidoParaAceptar>>["entrega"];
 
-export function OrderDeliverySelection({ precios, promociones, avisoPromociones, lineas, catalogo, clienteNombre, ubicacionResumen, aceptacion, modificado, edicion, despachoEditado = 0, resumenLineas, fechaInicial, referenciaUbicacion }: {
+export function OrderDeliverySelection({ precios, promociones, historicasEditadas, avisoPromociones, registrarErroresPromociones, lineas, catalogo, clienteNombre, ubicacionResumen, aceptacion, modificado, edicion, despachoEditado = 0, resumenLineas, fechaInicial, referenciaUbicacion, fechaOriginalReciclaje, totalPedidoOriginal }: {
   fechaInicial?: string;
+  fechaOriginalReciclaje?: string | null;
+  totalPedidoOriginal?: number;
   referenciaUbicacion?: UbicacionBorrador;
   aceptacion?: Aceptacion;
   modificado?: boolean;
@@ -33,7 +36,9 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
   resumenLineas?: Pick<Aceptacion["lineas"][number], "id" | "presentacion" | "cantidad" | "totalOriginal" | "totalFinal" | "motivoAjuste" | "fraccionable">[];
   precios: PedidoPreciosBorrador | null;
   promociones: GrupoPromocionPedido[];
+  historicasEditadas: Aceptacion["promociones"];
   avisoPromociones?: string;
+  registrarErroresPromociones: (errores: { id: string; mensaje: string }[]) => void;
   lineas: LineaPedidoBorrador[];
   catalogo: PresentacionPedido[];
   clienteNombre?: string;
@@ -77,10 +82,11 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
 
   const fechasSeleccionables = useMemo(() => {
     const fechaOriginal = aceptacion?.fechaEntrega;
+    if (fechaOriginalReciclaje) return fechas.filter((item) => item.fecha !== fechaOriginalReciclaje);
     if (!fechaOriginal || fechas.some((item) => item.fecha === fechaOriginal)) return fechas;
     const etiqueta = formatFechaEntregaLarga(fechaOriginal);
     return [{ fecha: fechaOriginal, etiqueta, etiquetaLarga: etiqueta, textoCorte: "Fecha del pedido recibido." }, ...fechas];
-  }, [aceptacion, fechas]);
+  }, [aceptacion, fechas, fechaOriginalReciclaje]);
 
   const actualizar = useCallback(async () => {
     const solicitud = ++version.current;
@@ -208,9 +214,10 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
                 throw new Error("No fue posible verificar las promociones. Reintenta la confirmación; conservamos tu borrador.");
               });
               if (errores.length) {
+                registrarErroresPromociones(errores);
                 const primero = errores[0];
                 const nombre = promociones.find((grupo) => grupo.id === primero.id)?.nombre ?? "Promoción";
-                throw new Error(`${nombre} · ${primero.mensaje} En el paso 2, quita el grupo afectado y elige una oferta vigente si corresponde.`);
+                throw new Error(`${nombre} · ${primero.mensaje} En el paso 2, verifica los grupos y resuelve la oferta afectada.`);
               }
             }
             await validarReferenciasPedido({ ...borrador, referenciaUbicacion, fecha: borrador.fechaEntrega,
@@ -247,8 +254,14 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
     });
   }
 
-  const historicas = aceptacion?.promociones ?? [];
   const resumenEditado = (intentoVisible?.tipo === "aceptar" && intentoVisible.cambios) || edicionValida;
+  const gruposIntento = intentoVisible?.tipo === "aceptar" ? intentoVisible.cambios?.promociones : undefined;
+  const historicas = original ? original.promociones : gruposIntento && aceptacion
+    ? gruposIntento.flatMap(({ grupoId, unidades }) => {
+      const grupo = aceptacion.promociones.find((item) => item.id === grupoId);
+      const ajustado = grupo && ajustarPacksHistoricos(grupo, unidades);
+      return ajustado ? [ajustado] : [];
+    }) : historicasEditadas;
   const lineasResumen = original?.lineas ?? (aceptacion ? (resumenEditado ? resumenLineas : undefined) : resumen?.lineas.map((linea) => ({
     ...linea,
     id: linea.presentacionId,
@@ -272,6 +285,7 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
       {avisoPromociones && activo === 3 ? <p role="alert" className="mt-3 text-sm text-destructive">{avisoPromociones}</p> : null}
       {!precios && !edicion ? <p role="status" className="mt-3 text-sm">Completa las etapas anteriores con precios y motivos válidos.</p> : null}
       {cargando ? <p role="status" className="mt-3 text-sm">Verificando disponibilidad…</p> : null}
+      {fechaOriginalReciclaje ? <p className="mt-2 text-sm text-muted-foreground">Elige una fecha distinta de la entrega original ({formatFechaEntregaLarga(fechaOriginalReciclaje)}).</p> : null}
       {error ? <p role="alert" className="mt-3 text-sm text-destructive">{mismaFecha ? "No se pudieron verificar fechas alternativas. Se conserva la fecha del pedido." : error}</p> : null}
       {!cargando && !error && fecha && !fechasSeleccionables.some((item) => item.fecha === fecha) ? <p role="alert" className="mt-3 text-sm text-destructive">La fecha elegida ({formatFechaEntregaLarga(fecha)}) ya no está disponible según el corte, los días habilitados o el horizonte vigente. Se conserva como referencia; selecciona otra fecha para continuar.</p> : null}
       {fechaSeleccionada && !mostrarFechas ? <div className="mt-4 flex flex-col gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -408,6 +422,11 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
                 <dt className="font-semibold">Total final</dt>
                 <dd className="ml-auto text-2xl font-bold tracking-tight">{formatCLP(total)}</dd>
               </div>
+              {totalPedidoOriginal !== undefined ? <>
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Total del pedido original</dt><dd>{formatCLP(totalPedidoOriginal)}</dd></div>
+                {total !== totalPedidoOriginal ? <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Diferencia</dt>
+                  <dd>{total > totalPedidoOriginal ? "+" : ""}{formatCLP(total - totalPedidoOriginal)}</dd></div> : null}
+              </> : null}
             </dl>
           </div>
         </div>
@@ -417,7 +436,7 @@ export function OrderDeliverySelection({ precios, promociones, avisoPromociones,
       {edicionValida && !importesValidos ? <p role="alert" className="mt-3 text-sm text-destructive">Revisa los importes. El total debe estar dentro del rango admitido y el descuento no puede superar el subtotal más despacho.</p> : null}
       {errorConfirmacion ? <p role="alert" className="mt-3 text-sm text-destructive">{errorConfirmacion}</p> : null}
       <div className="mt-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3">
-        <button type="button" disabled={enviando || (bloqueado && !intentoVisible) || (!aceptacion && !CONFIRMACION_ADMINISTRATIVA_HABILITADA) || (!bloqueado && (activo !== 4 || (aceptacion ? !original && (!edicionValida || !importesValidos || !pasosValidos) : !borrador || !pasosValidos)))} aria-busy={enviando} aria-describedby="confirmacion-pendiente" onClick={confirmar} className={buttonVariants({ size: "lg", className: "w-full font-semibold enabled:shadow-sm enabled:hover:shadow-md motion-safe:transition-[background-color,border-color,color,opacity,transform,box-shadow] motion-safe:duration-200 motion-reduce:transition-none sm:w-auto" })}><Check aria-hidden="true" />{enviando ? "Confirmando…" : bloqueado ? "Reintentar confirmación" : "Confirmar pedido"}</button>
+        <button type="button" disabled={enviando || (bloqueado && !intentoVisible) || (!aceptacion && !CONFIRMACION_ADMINISTRATIVA_HABILITADA) || (!bloqueado && (activo !== 4 || (aceptacion ? !original && (!edicionValida || !importesValidos || !pasosValidos) : !borrador || !pasosValidos)))} aria-busy={enviando} aria-describedby="confirmacion-pendiente" onClick={confirmar} className={buttonVariants({ size: "lg", className: "w-full font-semibold enabled:shadow-sm enabled:hover:shadow-md motion-safe:transition-[background-color,border-color,color,opacity,transform,box-shadow] motion-safe:duration-200 motion-reduce:transition-none sm:w-auto" })}><Check aria-hidden="true" />{enviando ? "Confirmando…" : bloqueado ? "Reintentar confirmación" : aceptacion ? original ? "Aceptar sin cambios" : "Guardar y aceptar" : "Confirmar pedido"}</button>
         {revisarPedido && aceptacion ? <ActionLink href={ROUTES.adminOrder(aceptacion.pedidoId)} variant="quiet" onClick={salir}>Revisar pedido oficial</ActionLink> : null}
         {!bloqueado ? <ActionLink href={ROUTES.adminOrders} variant="quiet" onClick={salir}>Volver a pedidos</ActionLink> : null}
       </div>

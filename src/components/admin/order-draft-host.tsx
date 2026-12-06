@@ -38,10 +38,19 @@ function leerBorrador(clave: string): Borrador | null {
     throw new Error("No se pudo leer el borrador guardado en este navegador.");
   }
   // Los borradores anteriores no guardan este campo.
-  for (const grupos of [valor.campos["productos.promociones"], valor.precarga.formulario.promocionesIniciales]) {
+  for (const grupos of [
+    valor.campos["productos.promociones"],
+    valor.precarga.formulario.promocionesIniciales,
+    valor.precarga.formulario.reciclado?.promociones,
+  ]) {
     if (grupos !== undefined && !gruposPromocionPedido.safeParse(grupos).success) {
       throw new Error("No se pudieron leer los grupos promocionales guardados.");
     }
+  }
+  const packs = valor.campos["productos.packsHistoricos"];
+  if (packs !== undefined && (!packs || typeof packs !== "object" || Array.isArray(packs)
+    || Object.values(packs).some((cantidad) => cantidad !== null && typeof cantidad !== "string"))) {
+    throw new Error("No se pudieron leer las cantidades de packs guardadas.");
   }
   return valor;
 }
@@ -243,9 +252,13 @@ export default function OrderDraftHost({ identidad, solicitud, consumir }: {
     } catch {
       if (!vigente.current || version !== carga.current) return;
       setErrorCarga(origen);
-      setError(origen.tipo === "promocion"
-        ? "No fue posible cargar la versión seleccionada. Comprueba en Promociones que siga vigente y vuelve a elegirla."
-        : "No fue posible abrir el asistente. Comprueba que el origen siga disponible y reintenta.");
+      if (origen.tipo === "nuevo" && origen.reciclar !== undefined) {
+        setError("No fue posible precargar el pedido completo. Verifica su estado, que el cliente esté activo y que sus productos y promociones se puedan consultar.");
+      } else {
+        setError(origen.tipo === "promocion"
+          ? "No fue posible cargar la versión seleccionada. Comprueba en Promociones que siga vigente y vuelve a elegirla."
+          : "No fue posible abrir el asistente. Comprueba que el origen siga disponible y reintenta.");
+      }
     } finally {
       if (vigente.current && version === carga.current) setCargando(false);
     }

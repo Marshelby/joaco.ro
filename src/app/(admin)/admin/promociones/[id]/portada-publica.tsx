@@ -33,6 +33,7 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
   const [guardando, setGuardando] = useState(false);
   const [confirmada, setConfirmada] = useState(false);
   const [intento, setIntento] = useState(0);
+  const [miniaturasFallidas, setMiniaturasFallidas] = useState<Partial<Record<PlantillaPortada, boolean>>>({});
   const ruta = `${endpoint}?${new URLSearchParams({ id, version, plantilla })}`;
   const visible = vista?.ruta === ruta ? vista : undefined;
 
@@ -78,9 +79,16 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
         <legend className="mb-2 text-sm">Plantilla para la versión vigente</legend>
         {plantillasPortada.map(({ id: opcion, nombre }) => (
           <label key={opcion} className="flex cursor-pointer flex-col gap-2 rounded-lg border border-border p-2 has-checked:border-primary">
-            {/* eslint-disable-next-line @next/next/no-img-element -- Miniatura privada servida por la ruta administrativa. */}
-            <img src={`${endpoint}?plantilla=${opcion}`} alt="" width={320} height={180}
-              className="aspect-video w-full rounded object-contain" />
+            {miniaturasFallidas[opcion] ? (
+              <span className="grid aspect-video place-items-center rounded bg-muted p-2 text-center text-xs">
+                Miniatura no disponible
+              </span>
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element -- Miniatura privada servida por la ruta administrativa.
+              <img src={`${endpoint}?plantilla=${opcion}`} alt="" width={320} height={180}
+                className="aspect-video w-full rounded object-contain"
+                onError={() => setMiniaturasFallidas((actual) => ({ ...actual, [opcion]: true }))} />
+            )}
             <span className="flex items-center gap-2 text-sm">
               <input type="radio" name="plantilla-portada" checked={plantilla === opcion}
                 onChange={() => {
@@ -107,7 +115,11 @@ export function PortadaPublica({ id, version, inicial, errorLectura }: {
       {error && (
         <div role="alert" className="space-y-2 text-sm">
           <p>{error} La tienda usa la galería si la versión vigente no dispone de portada.</p>
-          {!visible && <button type="button" className="underline" onClick={() => { setError(""); setIntento(intento + 1); }}>
+          {!visible && <button type="button" className="underline" onClick={() => {
+            setError("");
+            setMiniaturasFallidas({});
+            setIntento((actual) => actual + 1);
+          }}>
             Reintentar vista previa
           </button>}
         </div>

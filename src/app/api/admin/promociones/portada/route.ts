@@ -1,8 +1,9 @@
-import { exigirSesionAdminPromociones, obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
+import { obtenerDetallePromocion, obtenerFotosComponentesPromocion, proyectoSupabasePromociones } from "@/lib/admin/promociones";
 import { uuidPromocion } from "@/lib/admin/promociones-modelo";
-import { cargarFondoPortada, componerPortada } from "@/lib/admin/publicidad-promociones/motor-portadas";
+import { cargarFondoPortada, componerPortada, generarMiniaturaPortada } from "@/lib/admin/publicidad-promociones/motor-portadas";
 import { ErrorPublicidad } from "@/lib/admin/publicidad-promociones/plantillas";
 import { esPlantillaPortada } from "@/lib/admin/publicidad-promociones/portadas";
+import { consultarIdentidadAdmin } from "@/lib/admin/sesion";
 
 export const runtime = "nodejs";
 export const maxDuration = 35;
@@ -14,19 +15,34 @@ function fallo(mensaje: string, status: number) {
   return Response.json({ mensaje }, { status, headers });
 }
 
+async function autenticarPortada() {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "") !== proyectoSupabasePromociones) {
+    return fallo("Portadas requiere el proyecto Supabase de Hidro Leufú.", 500);
+  }
+  const sesion = await consultarIdentidadAdmin().catch(() => null);
+  if (!sesion || sesion.estado === "error-perfil") return fallo("No se pudo verificar la sesión administrativa.", 503);
+  if (sesion.estado === "sin-sesion") return fallo("Inicia sesión para acceder a las portadas.", 401);
+  if (sesion.estado === "sin-permiso") return fallo("Se requiere acceso administrativo para gestionar portadas.", 403);
+  return sesion.supabase;
+}
+
 export async function GET(request: Request) {
   const plantilla = new URL(request.url).searchParams.get("plantilla");
   if (!esPlantillaPortada(plantilla)) return fallo("Plantilla inválida.", 400);
-  const supabase = await exigirSesionAdminPromociones();
+  const supabase = await autenticarPortada();
+  if (supabase instanceof Response) return supabase;
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)]);
   try {
     const { fondo, dimensiones } = await cargarFondoPortada(supabase, plantilla, signal);
-    const miniatura = await fondo.resize(320, 180).timeout({ seconds: 3 }).webp().toBuffer();
+    const miniatura = await generarMiniaturaPortada(fondo);
+    signal.throwIfAborted();
     return new Response(new Uint8Array(miniatura), {
       headers: { ...headers, "Content-Type": "image/webp", "X-Dimensiones-Plantilla": dimensiones.replace(" × ", "x") },
     });
-  } catch {
-    return fallo("No se pudo cargar la miniatura privada.", 422);
+  } catch (error) {
+    if (signal.aborted) return fallo("La miniatura excedió el tiempo disponible.", 504);
+    if (error instanceof ErrorPublicidad) return fallo(error.message, error.status);
+    return fallo("Sharp no pudo generar la miniatura de la plantilla.", 500);
   }
 }
 
@@ -46,7 +62,8 @@ export async function POST(request: Request) {
     return fallo("Promoción, versión o plantilla inválida.", 400);
   }
 
-  const supabase = await exigirSesionAdminPromociones();
+  const supabase = await autenticarPortada();
+  if (supabase instanceof Response) return supabase;
   if (generaciones >= 2) return fallo("Hay portadas en proceso. Intenta nuevamente.", 429);
   generaciones += 1;
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(28000)]);
@@ -64,6 +81,7 @@ export async function POST(request: Request) {
         { ...lectura, exigirLectura: true }),
     ]);
     const webp = await componerPortada(fondo, detalle.componentes, detalle.version.resumen, fotos, signal);
+    signal.throwIfAborted();
     if (guardar) {
       const { data, error } = await supabase.rpc("establecer_portada_promocion", {
         p_promocion: id, p_version: version, p_plantilla: plantilla,

@@ -30,21 +30,64 @@ export async function cargarFondoPortada(
   plantilla: PlantillaPortada,
   signal: AbortSignal,
 ) {
-  const { data, error } = await supabase.storage.from("plantillas-promociones")
-    .download(`PORTADAS/${plantilla}.webp`, undefined, {
-      cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    }).asStream();
-  if (error || !data) throw new ErrorPublicidad("No se pudo leer la plantilla privada en PORTADAS.");
-  const bytes = await leerImagenAcotada(data, 8 * 1024 * 1024);
-  if (!bytes) throw new ErrorPublicidad("La plantilla está vacía o supera los 8 MiB.");
-  const fondo = sharp(bytes, { limitInputPixels: 24_000_000, failOn: "warning" });
-  const meta = await fondo.metadata();
-  if (meta.format !== "webp" || !meta.width || !meta.height || meta.width * 9 !== meta.height * 16 ||
-      (meta.pages ?? 1) !== 1 || (meta.orientation ?? 1) !== 1) {
-    throw new ErrorPublicidad("La portada requiere una plantilla WebP estática de proporción 16:9.");
+  const descarga = {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  } satisfies RequestInit;
+  let bytes: Buffer | null;
+  try {
+    const { data, error } = await supabase.storage.from("plantillas-promociones")
+      .download(`PORTADAS/${plantilla}.webp`, {}, descarga).asStream();
+    if (error?.statusCode === "NoSuchBucket") {
+      throw new ErrorPublicidad("Storage no encontró el bucket privado de plantillas.", 503);
+    }
+    if (error?.status === 401 || error?.statusCode === "401") {
+      throw new ErrorPublicidad("Storage rechazó la sesión. Vuelve a iniciar sesión.", 401);
+    }
+    if (error?.status === 403 || error?.statusCode === "403" || error?.statusCode === "AccessDenied") {
+      throw new ErrorPublicidad("Storage denegó la lectura de la plantilla privada.", 403);
+    }
+    if (error?.status === 404 || error?.statusCode === "404" || error?.statusCode === "NoSuchKey") {
+      throw new ErrorPublicidad(`Storage no encontró PORTADAS/${plantilla}.webp.`, 404);
+    }
+    if (error || !data) throw new ErrorPublicidad("No se pudo leer la plantilla desde Storage.", 503);
+    bytes = await leerImagenAcotada(data, 8 * 1024 * 1024);
+    descarga.signal.throwIfAborted();
+  } catch (error) {
+    if (descarga.signal.aborted) throw new ErrorPublicidad("La lectura de Storage excedió el tiempo disponible.", 504);
+    if (error instanceof ErrorPublicidad) throw error;
+    throw new ErrorPublicidad("No se pudo leer la plantilla desde Storage.", 503);
   }
-  return { fondo, dimensiones: `${meta.width} × ${meta.height}` };
+  if (!bytes) throw new ErrorPublicidad("La plantilla está vacía o supera los 8 MiB.");
+  const formatoInvalido = "La plantilla debe ser un WebP estático válido con orientación normal.";
+  // El indicador VP8X también detecta WebP animados de un solo fotograma.
+  if (bytes.length < 21 || bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP" ||
+      (bytes.toString("latin1", 12, 16) === "VP8X" && (bytes.readUInt8(20) & 0x02) !== 0)) {
+    throw new ErrorPublicidad(formatoInvalido);
+  }
+
+  const original = sharp(bytes, { limitInputPixels: 24_000_000, failOn: "warning" });
+  const meta = await original.metadata().catch(() => {
+    throw new ErrorPublicidad("Sharp no pudo leer el WebP. Revisa el archivo y el límite de 24 megapíxeles.");
+  });
+  if (meta.format !== "webp" || (meta.pages ?? 1) !== 1 || (meta.orientation ?? 1) !== 1) {
+    throw new ErrorPublicidad(formatoInvalido);
+  }
+  if (!meta.width || !meta.height || meta.width * meta.height > 24_000_000) {
+    throw new ErrorPublicidad("Las dimensiones de la plantilla superan el límite admitido de 24 megapíxeles.");
+  }
+  const diferencia = Math.abs(meta.width * alto - meta.height * ancho);
+  if (diferencia * 100 > meta.height * ancho * 2) {
+    throw new ErrorPublicidad("La proporción de la plantilla debe estar dentro del 2 % de 16:9.");
+  }
+  return { fondo: original, dimensiones: `${meta.width} × ${meta.height}` };
+}
+
+const ajusteFondo = { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } } satisfies sharp.ResizeOptions;
+
+export function generarMiniaturaPortada(fondo: sharp.Sharp) {
+  return fondo.resize(320, 180, ajusteFondo).timeout({ seconds: 3 }).webp().toBuffer();
 }
 
 export async function componerPortada(
@@ -98,7 +141,7 @@ export async function componerPortada(
 
   for (const caja of plan.sumas) capas.push(await texto(caja, "+", 30, 20, acento));
   signal.throwIfAborted();
-  const webp = await fondo.resize(ancho, alto).composite(capas).timeout({ seconds: 5 })
+  const webp = await fondo.resize(ancho, alto, ajusteFondo).composite(capas).timeout({ seconds: 5 })
     .webp({ quality: 86 }).toBuffer();
   if (webp.length > 524288) throw new ErrorPublicidad("La portada final supera los 512 KiB.");
   return webp;

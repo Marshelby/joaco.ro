@@ -6,6 +6,7 @@ import { PublicFooter } from "@/components/layout/public-footer";
 import { PublicHeader } from "@/components/layout/public-header";
 import { PublicIdentityProvider } from "@/components/layout/public-identity-provider";
 import { PublicNavigationFeedbackProvider } from "@/components/navigation/public-navigation-feedback";
+import { AccountTrigger } from "@/components/navigation/account-trigger";
 import { obtenerIdentidadActual } from "@/lib/account/identity";
 
 export default async function PublicLayout({ children }: Readonly<{ children: ReactNode }>) {
@@ -15,7 +16,7 @@ export default async function PublicLayout({ children }: Readonly<{ children: Re
       <PublicIdentityProvider identidad={identidad ? { rol: identidad.rol } : null}>
         <CartPreview>
           <div className="flex min-h-full w-full min-w-0 max-w-full flex-1 flex-col overflow-x-hidden">
-            <PublicHeader identidad={identidad} />
+            <PublicHeader account={<AccountTrigger identidad={identidad} />} accountName={identidad?.nombreMostrado ?? null} />
             <main id="main-content" tabIndex={-1} className="min-w-0 max-w-full flex-1 outline-none">{children}</main>
             <PublicFooter tieneSesion={Boolean(identidad)} />
             <FloatingCartButton />

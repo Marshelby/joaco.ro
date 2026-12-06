@@ -1,6 +1,7 @@
 export const ROUTES = {
   home: "/",
   catalog: "/catalogo",
+  promotions: "/promociones",
   cart: "/carrito",
   checkout: "/checkout",
   cartWhatsapp: "/carrito/whatsapp",

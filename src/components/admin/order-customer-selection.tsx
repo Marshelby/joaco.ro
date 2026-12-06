@@ -1,5 +1,6 @@
 "use client";
 
+import type { GrupoPromocionPedido } from "@/lib/admin/pedido-promociones";
 import { useOrderDraftField } from "./order-draft-storage";
 import { useOrderStep, useOrderWizard } from "@/components/admin/order-wizard";
 import { OrderProductSelection } from "@/components/admin/order-product-selection";
@@ -20,7 +21,7 @@ type Aceptacion = Awaited<ReturnType<typeof cargarPedidoParaAceptar>>;
 
 type Solicitud = Awaited<ReturnType<typeof import("@/app/(admin)/admin/posibles-pedidos/precarga-actions").cargarPosibleParaPedido>>;
 
-export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicitud }: { inicial: Seleccion | null; reciclado?: Reciclado | null; aceptacion?: Aceptacion; solicitud?: Solicitud }) {
+export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicitud, promocionesIniciales }: { inicial: Seleccion | null; reciclado?: Reciclado | null; aceptacion?: Aceptacion; solicitud?: Solicitud; promocionesIniciales?: GrupoPromocionPedido[] }) {
   const precarga = aceptacion ?? reciclado ?? solicitud;
   const [seleccion, setSeleccion] = useOrderDraftField("cliente.seleccion", inicial);
   const [clienteIdElegido, setClienteIdElegido] = useOrderDraftField("cliente.id", aceptacion?.entrega.clienteId ?? inicial?.cliente.id ?? null);
@@ -233,6 +234,7 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
   </section>
     <OrderProductSelection
       inicial={precarga}
+      promocionesIniciales={promocionesIniciales}
       fechaSolicitada={solicitud?.fechaEntrega}
       aceptacion={aceptacion}
       ubicacionModificada={ubicacionModificada}

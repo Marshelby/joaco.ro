@@ -4,6 +4,7 @@ import { ChevronDown, Plus, Search, Tags } from "lucide-react";
 import { tonoJornada } from "@/components/admin/jornada-colores";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
+import { PromotionOrderLink } from "@/components/admin/order-draft-provider";
 import { ActionLink } from "@/components/ui/action-link";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/config/routes";
@@ -92,6 +93,7 @@ function TarjetaPromocion({ promocion }: { promocion: Promocion }) {
           {publicada ? (
             <ActionLink href={rutaPublicidad(id, publicada.id)} variant="secondary">Generar imagen publicitaria</ActionLink>
           ) : null}
+          {activa && publicada ? <PromotionOrderLink id={id} versionId={publicada.id} /> : null}
           <ActionLink href={ROUTES.adminPromotionDetail(id)} variant="quiet">Ver detalle</ActionLink>
           <ActionLink href={ROUTES.adminPromotionEdit(id)} variant="secondary">Editar promoción</ActionLink>
         </div>

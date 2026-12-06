@@ -37,6 +37,7 @@ export async function guardarAvancePreparacion(datos: FormData): Promise<{ versi
       CLAVE_IDEMPOTENCIA_EN_USO: "La solicitud cambió. Recarga y revisa el pedido.",
       PREPARACION_FECHA_NO_HABILITADA: "Solo puedes preparar pedidos con entrega hoy en America/Santiago.",
       ESTADO_PEDIDO_INVALIDO: "El pedido debe estar en preparación y sin finalizar.",
+      PREPARACION_PROMOCIONAL_NO_AUTORIZADA: "Revisa la cantidad del componente promocional. Debe respetar la cantidad solicitada y su unidad.",
       CANTIDAD_PREPARADA_DEBE_SER_ENTERA: "Esta presentación requiere una cantidad entera.",
       CANTIDAD_PREPARADA_INVALIDA: "Ingresa una cantidad válida, cero o mayor, con hasta tres decimales.",
     };

@@ -6,6 +6,7 @@ import type { DetalleEntregaAdmin } from "@/lib/admin/pedidos";
 import type { RutaMultiple } from "./multiple-types";
 import { confirmarPreparacionRuta } from "./preparacion-actions";
 import { formatCLP } from "@/lib/formatters";
+import { PreparationOrderProducts } from "@/components/admin/preparation-order-products";
 import { Button } from "@/components/ui/button";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 
@@ -26,7 +27,9 @@ export function RutaPreparacionControl({ ruta, pedidos, habilitada, fecha }: Pro
   const solicitud = useRef<FormData | null>(null);
   const ejecutando = useRef(false);
   const pendientes = pedidos.length !== ruta.pedidos.length || !pedidos.length || pedidos.some(p => !p.items.length || !["preparando", "listo_despacho"].includes(p.estado) || p.items.some(i => i.cantidadPreparada === null));
-  const excepciones = pedidos.flatMap(p => p.estado === "listo_despacho" ? [] : p.items.filter(i => i.cantidadPreparada !== null && i.importeCalculado == null).map(i => `${p.numeroPedido} · ${i.nombreProducto} · ${i.nombrePresentacion ?? i.unidad}`));
+  const excepciones = pedidos.flatMap(p => p.estado === "listo_despacho" ? [] : p.items
+    .filter(i => i.cantidadPreparada !== null && i.importeCalculado == null)
+    .map(i => ({ id: i.id, descripcion: `${p.numeroPedido} · ${i.nombreProducto} · ${i.nombrePresentacion ?? i.unidad}` })));
   return <section className="space-y-3 rounded-xl border bg-card p-4">
     <Button disabled={!habilitada || pendiente} onClick={() => {
       if (document.querySelector('[data-preparacion-pendiente="true"]')) { setMensaje("Guarda las cantidades editadas antes de revisar la ruta."); return; }
@@ -54,20 +57,35 @@ export function RutaPreparacionControl({ ruta, pedidos, habilitada, fecha }: Pro
     }}>
       <h2 className="font-semibold">Resumen de toda la ruta · {ruta.nombre}</h2>
       {pendientes && <p role="alert" className="text-sm text-destructive">Hay pedidos pendientes de preparación, vacíos o sin aceptar. Guarda todas las cantidades, incluso cero. Los pedidos vacíos requieren revisión; no se consideran sin stock.</p>}
-      {excepciones.length > 0 && <div role="alert" className="rounded-lg border border-amber-300 p-3 text-sm"><p className="font-semibold">Excepción comercial: no se puede confirmar esta preparación.</p><p>Estas líneas tienen un total cerrado sin regla de precio para la cantidad cargada. Revisa la cantidad cargada y la autorización comercial de cada línea.</p><ul className="mt-2 list-disc pl-5">{excepciones.map(linea => <li key={linea}>{linea}</li>)}</ul></div>}
+      {excepciones.length > 0 && <div role="alert" className="rounded-lg border border-amber-300 p-3 text-sm"><p className="font-semibold">Excepción comercial: no se puede confirmar esta preparación.</p><p>Estas líneas tienen un total cerrado sin regla de precio para la cantidad cargada. Revisa la cantidad cargada y la autorización comercial de cada línea.</p><ul className="mt-2 list-disc pl-5">{excepciones.map(linea => <li key={linea.id}>{linea.descripcion}</li>)}</ul></div>}
       <fieldset disabled={pendiente || enviada} className="space-y-3">
         {pedidos.map(p => {
           const sinTrabajar = !p.items.length || p.items.some(i => i.cantidadPreparada === null);
           const cero = !sinTrabajar && p.items.every(i => i.cantidadPreparada === 0);
           const estado = sinTrabajar ? "PENDIENTE DE PREPARACIÓN" : cero ? "SIN STOCK · requiere declaración expresa" : p.items.every(i => i.cantidadPreparada !== null && i.cantidadPreparada > 0 && i.cantidadPreparada >= i.cantidad) ? "COMPLETO" : "PARCIAL";
           return <section key={p.id} className="rounded-lg border p-3">
-            <h3 className="text-sm font-semibold">{p.numeroPedido} · {p.nombreClienteSnapshot} · {estado}</h3>
-            <ul className="divide-y">{p.items.map(i => {
-              const formato = (n: number) => formatearCantidadPreparacionEntrega(n, i.nombrePresentacion, i.unidad, i.modoCantidadSnapshot);
-              return <li key={i.id} className="space-y-2 py-3 text-sm"><p>{i.nombreProducto} · {i.nombrePresentacion} · <strong>{i.cantidadPreparada === null || i.cantidadPreparada === 0 ? "Pendiente" : i.cantidadPreparada < i.cantidad ? "Parcial" : i.cantidadPreparada === i.cantidad ? "Completo" : "Excedente"}</strong></p><p className="text-xs">Solicitado: {formato(i.cantidad)} · Preparado: {i.cantidadPreparada === null ? "Sin preparar" : formato(i.cantidadPreparada)} · Enviado: {formato(0)} · Diferencia: {i.cantidadPreparada === null ? "Pendiente" : formato(i.cantidadPreparada - i.cantidad)}</p>
-                <p className="text-xs">Importe: {p.estado === "listo_despacho" && i.importeOperativo !== null ? formatCLP(i.importeOperativo) : i.importeCalculado != null ? formatCLP(Number(i.importeCalculado)) : i.cantidadPreparada === null ? "Pendiente de cantidad" : "Excepción comercial indicada en el resumen"}</p>
-              </li>;
-            })}</ul>
+            <details>
+              <summary className="cursor-pointer text-sm font-semibold">{p.numeroPedido} · {p.nombreClienteSnapshot} · {estado}</summary>
+              <ul className="divide-y"><PreparationOrderProducts pedido={p} renderItem={i => {
+                const formato = (n: number) => formatearCantidadPreparacionEntrega(n, i.nombrePresentacion, i.unidad, i.modoCantidadSnapshot);
+                const preparada = i.cantidadPreparada;
+                const estadoLinea = preparada === null ? "Pendiente"
+                  : preparada === 0 ? "Cero registrado"
+                  : preparada < i.cantidad ? "Parcial"
+                  : preparada === i.cantidad ? "Completo" : "Excedente";
+                const importe = p.estado === "listo_despacho" && i.importeOperativo !== null
+                  ? formatCLP(i.importeOperativo)
+                  : i.importeCalculado != null ? formatCLP(BigInt(i.importeCalculado))
+                  : preparada === null ? "Pendiente de cantidad" : "Excepción comercial indicada en el resumen";
+
+                return <li key={i.id} className="space-y-2 py-3 text-sm">
+                  <p>{i.nombreProducto} · {i.nombrePresentacion ?? i.unidad} · <strong>{estadoLinea}</strong></p>
+                  <p className="text-xs">Solicitado: {formato(i.cantidad)} · Preparado: {preparada === null ? "Sin preparar" : formato(preparada)} · Enviado: {formato(0)} · Diferencia: {preparada === null ? "Pendiente" : formato(preparada - i.cantidad)}</p>
+                  <p className="text-xs">Importe: {importe}</p>
+                  {i.motivoFaltante && <p className="text-xs text-muted-foreground">{i.motivoFaltante}</p>}
+                </li>;
+              }} /></ul>
+            </details>
             {cero && <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name={`sin-stock-${p.id}`} value="si" required />Confirmo que no se cargó absolutamente nada: No entregado — Sin stock, sin venta, deuda ni cobro.</label>}
           </section>;
         })}

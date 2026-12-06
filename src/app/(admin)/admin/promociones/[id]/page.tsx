@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { tonoJornada } from "@/components/admin/jornada-colores";
 import { PageHeader } from "@/components/shared/page-header";
+import { PromotionOrderLink } from "@/components/admin/order-draft-provider";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
 import { obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
@@ -46,6 +47,7 @@ export default async function DetallePromocionPage({ params, searchParams }: {
           {version?.publicadaEn ? (
             <ActionLink href={rutaPublicidad(id, version.id)} variant="secondary">Generar imagen publicitaria</ActionLink>
           ) : null}
+          {activaId ? <PromotionOrderLink id={id} versionId={activaId} /> : null}
           <ActionLink href={ROUTES.adminPromotionEdit(id)}>Editar promoción</ActionLink>
         </div>} />
 

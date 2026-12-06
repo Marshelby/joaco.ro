@@ -1,13 +1,15 @@
 import {
-  cargarCatalogoPedido, cargarClientePedido, cargarFechasEntregaPedido,
+  cargarPromocionPedido, revalidarPromocionesPedido, cargarCatalogoPedido, cargarClientePedido, cargarFechasEntregaPedido,
   cargarPedidoParaAceptar, cargarPedidoParaReciclar, consultarRevisionPedidoAsistente,
 } from "@/app/(admin)/admin/pedidos/nuevo/actions";
 import { cargarPosibleParaPedido } from "@/app/(admin)/admin/posibles-pedidos/precarga-actions";
+import type { GrupoPromocionPedido } from "@/lib/admin/pedido-promociones";
 import type { ComponentProps } from "react";
 import type { OrderCustomerSelection } from "./order-customer-selection";
 
 export type OrigenPedido =
   | { tipo: "nuevo"; cliente?: string | string[]; reciclar?: string | string[] }
+  | { tipo: "promocion"; id: string; versionId: string }
   | { tipo: "aceptar"; id: string }
   | { tipo: "solicitud"; id: string; version: number };
 
@@ -27,6 +29,12 @@ export async function precargarPedido(origen: OrigenPedido): Promise<PrecargaPed
   if (origen.tipo === "solicitud") {
     const solicitud = await cargarPosibleParaPedido(origen.id, origen.version);
     return { formulario: { inicial: solicitud.inicial, solicitud }, paso: 0, titulo: "Crear pedido", avisos: [] };
+  }
+  if (origen.tipo === "promocion") {
+    const ficha = await cargarPromocionPedido(origen.id, origen.versionId);
+    if (!ficha) throw new Error("La versión elegida dejó de estar vigente. Vuelve a Promociones y selecciona una versión activa.");
+    return { formulario: { inicial: null, promocionesIniciales: [{ ...ficha, id: crypto.randomUUID(), unidades: 1 }] },
+      paso: 0, titulo: "Crear pedido", avisos: [] };
   }
   if (origen.reciclar !== undefined) {
     try {
@@ -118,4 +126,11 @@ export async function validarReferenciasPedido({
       || (linea.cantidadPresentacion !== undefined && actual.cantidadPresentacion !== linea.cantidadPresentacion);
   })) throw new Error("Hay presentaciones, unidades o precios de referencia que cambiaron. Revisa los productos y precios del borrador.");
   if (fechas && !fechas.some((item) => item.fecha === fecha)) throw new Error("La fecha elegida ya no está disponible. Selecciona otra fecha de entrega.");
+}
+
+export function validarPromocionesGuardadas(grupos: GrupoPromocionPedido[]) {
+  // La versión publicada conserva la composición. Enviamos solo las
+  // referencias e importes para contrastarlos con la oferta y el catálogo.
+  return revalidarPromocionesPedido(grupos.map(({ id, promocionId, promocionVersionId, precio, original }) =>
+    ({ id, promocionId, promocionVersionId, precio, original })));
 }

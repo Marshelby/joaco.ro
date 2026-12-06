@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ClipboardList, Minus, X } from "lucide-react";
 import { comprobarIdentidadBorrador } from "@/app/(admin)/admin/pedidos/nuevo/actions";
 import { buttonVariants } from "@/components/ui/button";
+import { gruposPromocionPedido } from "@/lib/admin/pedido-promociones";
 import type { LineaPedidoBorrador } from "@/lib/admin/pedido-borrador";
 import { OrderCustomerSelection } from "./order-customer-selection";
 import { OrderDraftContext, type IntentoPedido } from "./order-draft-storage";
@@ -35,6 +36,12 @@ function leerBorrador(clave: string): Borrador | null {
     || ["asistente.paso", "asistente.desbloqueado"].some((campo) =>
       Object.hasOwn(valor.campos, campo) && ![0, 1, 2, 3, 4].includes(valor.campos[campo] as number))) {
     throw new Error("No se pudo leer el borrador guardado en este navegador.");
+  }
+  // Los borradores anteriores no guardan este campo.
+  for (const grupos of [valor.campos["productos.promociones"], valor.precarga.formulario.promocionesIniciales]) {
+    if (grupos !== undefined && !gruposPromocionPedido.safeParse(grupos).success) {
+      throw new Error("No se pudieron leer los grupos promocionales guardados.");
+    }
   }
   return valor;
 }
@@ -228,13 +235,17 @@ export default function OrderDraftHost({ identidad, solicitud, consumir }: {
       const nuevo: Borrador = { esquema: 1, id: crypto.randomUUID(), origen, precarga, campos: {}, intento: null };
       escribir(nuevo);
       actual.current = nuevo;
+      setAviso("");
+      setBloqueado(false);
       setRestaurado(false);
       setPaso(precarga.paso);
       setBorrador(nuevo);
     } catch {
       if (!vigente.current || version !== carga.current) return;
       setErrorCarga(origen);
-      setError("No fue posible abrir el asistente. Comprueba que el origen siga disponible y reintenta.");
+      setError(origen.tipo === "promocion"
+        ? "No fue posible cargar la versión seleccionada. Comprueba en Promociones que siga vigente y vuelve a elegirla."
+        : "No fue posible abrir el asistente. Comprueba que el origen siga disponible y reintenta.");
     } finally {
       if (vigente.current && version === carga.current) setCargando(false);
     }
@@ -343,8 +354,14 @@ export default function OrderDraftHost({ identidad, solicitud, consumir }: {
   }
 
   function descartar() {
-    if (actual.current?.intento || ocupado.current || !eliminar()) return;
+    if (actual.current?.intento || ocupado.current || cargando) return;
     const reemplazo = confirmacion?.tipo === "reemplazar" ? confirmacion.origen : null;
+    if (reemplazo?.tipo === "promocion") {
+      setConfirmacion(null);
+      void cargar(reemplazo);
+      return;
+    }
+    if (!eliminar()) return;
     setConfirmacion(null);
     if (reemplazo) void cargar(reemplazo);
     else {
@@ -398,7 +415,7 @@ export default function OrderDraftHost({ identidad, solicitud, consumir }: {
           {errorGuardado ? <p role="alert" className="text-sm text-destructive">{errorGuardado}</p> : null}
           <div className="flex flex-wrap gap-3">
             <button ref={focoContinuar} type="button" className={buttonVariants()} onClick={() => setConfirmacion(null)}>{confirmacion.tipo === "reemplazar" ? "Restaurar pedido en curso" : "Continuar editando"}</button>
-            <button type="button" className={buttonVariants({ variant: "destructive" })} disabled={pendiente} onClick={descartar}>Cancelar pedido</button>
+            <button type="button" className={buttonVariants({ variant: "destructive" })} disabled={pendiente || cargando} onClick={descartar}>Cancelar pedido</button>
           </div>
         </section> : null}
         <div hidden={Boolean(confirmacion)} onFocusCapture={(event) => {
@@ -412,7 +429,7 @@ export default function OrderDraftHost({ identidad, solicitud, consumir }: {
             <button type="button" className={buttonVariants({ variant: "secondary" })} onClick={() => void recuperar()}>Recuperar borrador</button></div> : null}
           {aviso ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{aviso}</p> : null}
           {destino ? <p role="status">Pedido confirmado. <a href={destino} className="underline" onClick={pedirCierre}>Ver detalle</a></p> : null}
-          {borrador && !destino ? <div key={borrador.id}>
+          {borrador && !destino ? <div key={borrador.id} hidden={cargando}>
             {borrador.origen.tipo === "solicitud" ? <p className="mb-4 text-sm text-muted-foreground">Al confirmar, se crea el pedido y la solicitud queda abierta y sin vínculo.</p> : null}
             {borrador.precarga.avisos.map((aviso, indice) => <p key={indice} role="alert" className="mb-3 text-sm text-destructive">{aviso}</p>)}
             <OrderDraftContext.Provider value={{

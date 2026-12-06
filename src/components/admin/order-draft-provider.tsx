@@ -2,6 +2,7 @@
 
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import { ROUTES } from "@/config/routes";
 import { buttonVariants } from "@/components/ui/button";
 import { OrderCustomerNavigation } from "./order-customer-navigation";
 import type { OrigenPedido } from "./order-draft-source";
@@ -79,4 +80,11 @@ export function AdminOrderLink({ href, origen, className, children }: {
     detalle?.cerrar();
   }
   return <a href={href} className={className} onClick={activar}>{children}</a>;
+}
+
+export function PromotionOrderLink({ id, versionId }: { id: string; versionId: string }) {
+  const href = `${ROUTES.adminNewOrder()}?${new URLSearchParams({ promocion: id, version: versionId })}`;
+  return <AdminOrderLink href={href} origen={{ tipo: "promocion", id, versionId }} className={buttonVariants()}>
+    Crear pedido
+  </AdminOrderLink>;
 }

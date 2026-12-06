@@ -1,12 +1,12 @@
 "use client";
 
 import { useOrderDraft, useOrderDraftField, type IntentoPedido } from "./order-draft-storage";
-import { validarReferenciasPedido, type UbicacionBorrador } from "./order-draft-source";
+import { validarPromocionesGuardadas, validarReferenciasPedido, type UbicacionBorrador } from "./order-draft-source";
 import { useOrderStep, useOrderWizard } from "@/components/admin/order-wizard";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { CalendarDays, Check, CreditCard, MapPin, UserRound } from "lucide-react";
-import { cargarFechasEntregaPedido, consultarRevisionPedidoAsistente, confirmarBorradorAdmin, type cargarPedidoParaAceptar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
-import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, crearBorradorEntrega, type LineaPedidoBorrador, type PedidoPreciosBorrador, type PresentacionPedido } from "@/lib/admin/pedido-borrador";
+import { cargarFechasEntregaPedido, confirmarBorradorAdmin, type cargarPedidoParaAceptar, type EdicionPedidoRecibido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
+import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, crearBorradorEntrega, solicitudCabeEnRpc, type LineaPedidoBorrador, type PedidoPreciosBorrador, type PresentacionPedido } from "@/lib/admin/pedido-borrador";
 import { PAYMENT_INTENT_LABELS, PAYMENT_INTENT_OPTIONS, formatearMetodosPagoPrevistos, normalizarMetodosPagoPrevistos, type MetodoPagoPrevisto } from "@/lib/payment-intent";
 import { formatFechaEntregaLarga } from "@/lib/delivery-date";
 import type { FechaEntregaDisponible } from "@/types/delivery";
@@ -17,10 +17,13 @@ import { formatCLP } from "@/lib/formatters";
 import { buttonVariants } from "@/components/ui/button";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
+import type { GrupoPromocionPedido } from "@/lib/admin/pedido-promociones";
+import { OrderHistoricalPromotion } from "./order-historical-promotions";
+import { OrderPromotionGroup } from "./order-promotion-selection";
 
 type Aceptacion = Awaited<ReturnType<typeof cargarPedidoParaAceptar>>["entrega"];
 
-export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombre, ubicacionResumen, aceptacion, modificado, edicion, despachoEditado = 0, resumenLineas, fechaInicial, referenciaUbicacion }: {
+export function OrderDeliverySelection({ precios, promociones, avisoPromociones, lineas, catalogo, clienteNombre, ubicacionResumen, aceptacion, modificado, edicion, despachoEditado = 0, resumenLineas, fechaInicial, referenciaUbicacion }: {
   fechaInicial?: string;
   referenciaUbicacion?: UbicacionBorrador;
   aceptacion?: Aceptacion;
@@ -29,6 +32,8 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
   despachoEditado?: number;
   resumenLineas?: Pick<Aceptacion["lineas"][number], "id" | "presentacion" | "cantidad" | "totalOriginal" | "totalFinal" | "motivoAjuste" | "fraccionable">[];
   precios: PedidoPreciosBorrador | null;
+  promociones: GrupoPromocionPedido[];
+  avisoPromociones?: string;
   lineas: LineaPedidoBorrador[];
   catalogo: PresentacionPedido[];
   clienteNombre?: string;
@@ -195,33 +200,34 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
             }
             envio = { tipo: "aceptar", id: aceptacion.pedidoId, version: aceptacion.version, cambios: original ? null : edicionValida };
           } else if (borrador) {
+            if (!solicitudCabeEnRpc(borrador)) {
+              throw new Error("El pedido excede el tamaño permitido. Reduce la extensión de los motivos de ajuste en el paso 3.");
+            }
+            if (promociones.length) {
+              const errores = await validarPromocionesGuardadas(promociones).catch(() => {
+                throw new Error("No fue posible verificar las promociones. Reintenta la confirmación; conservamos tu borrador.");
+              });
+              if (errores.length) {
+                const primero = errores[0];
+                const nombre = promociones.find((grupo) => grupo.id === primero.id)?.nombre ?? "Promoción";
+                throw new Error(`${nombre} · ${primero.mensaje} En el paso 2, quita el grupo afectado y elige una oferta vigente si corresponde.`);
+              }
+            }
             await validarReferenciasPedido({ ...borrador, referenciaUbicacion, fecha: borrador.fechaEntrega,
               lineas: lineas.map((linea) => ({ ...linea.presentacion, precioReferencia: linea.precioReferencia })) });
             envio = { tipo: "crear", parametros: { p_clave_idempotencia: crypto.randomUUID(), p_pedido: borrador } };
           }
           if (!envio) throw new Error("Revisa los datos del pedido antes de confirmar.");
-          await validarOrigen();
+          await validarOrigen(envio.tipo === "aceptar");
           actualizarIntento(envio);
         }
 
-        if (envio.tipo === "aceptar" && previo) {
-          await validarOrigen(true);
-          const revision = await consultarRevisionPedidoAsistente(envio.id);
-          if (revision.estado !== "recibido" || revision.version !== envio.version) {
-            // Un pedido que ya cambió no se reenvía con una versión nueva.
-            if (revision.estado !== "recibido" || envio.cambios !== null) {
-              actualizarIntento(null);
-              bloquear(false);
-            }
-            setRevisarPedido(true);
-            setErrorConfirmacion("El pedido oficial cambió. Revisa su detalle para comprobar el resultado de la confirmación anterior. El borrador sigue disponible.");
-            return;
-          }
-        }
+        if (envio.tipo === "aceptar" && previo) await validarOrigen(true);
 
         const respuesta = await confirmarBorradorAdmin(identidad, envio);
         if (!respuesta.ok) {
           setErrorConfirmacion(respuesta.mensaje);
+          if (envio.tipo === "aceptar") setRevisarPedido(true);
           if (envio.tipo === "aceptar" || ("resultadoIncierto" in respuesta && respuesta.resultadoIncierto === false)) {
             actualizarIntento(null);
             bloquear(false);
@@ -241,6 +247,7 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
     });
   }
 
+  const historicas = aceptacion?.promociones ?? [];
   const resumenEditado = (intentoVisible?.tipo === "aceptar" && intentoVisible.cambios) || edicionValida;
   const lineasResumen = original?.lineas ?? (aceptacion ? (resumenEditado ? resumenLineas : undefined) : resumen?.lineas.map((linea) => ({
     ...linea,
@@ -248,6 +255,7 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
     presentacion: lineas.find((actual) => actual.presentacion.presentacionId === linea.presentacionId)?.presentacion,
   })));
   const cotizacion = resumen ? cotizarDespacho(resumen.subtotal) : null;
+  const cotizacionEntrega = precios ? cotizarDespacho(precios.subtotal) : null;
   const subtotal = original?.subtotal ?? resumenEditado?.subtotal ?? resumen?.subtotal ?? 0;
   const descuento = aceptacion?.descuento ?? 0;
   const despacho = original?.costoEntrega ?? resumenEditado?.costoEntrega ?? cotizacion?.costoEntrega ?? 0;
@@ -261,6 +269,7 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
     <section hidden={activo !== 3} id="entrega" aria-labelledby="entrega-titulo" className="scroll-mt-6 rounded-xl border border-border bg-card p-5 sm:p-6">
       <h2 tabIndex={-1} id="entrega-titulo" className="text-xl font-semibold">4. Fecha de entrega y métodos de pago</h2>
       <p className="mt-2 text-sm text-muted-foreground">La entrega para el mismo día habilitado se puede solicitar únicamente antes de la hora límite indicada para la fecha, hora America/Santiago. {aceptacion ? "Puedes conservar la fecha y los métodos del pedido recibido." : "Selecciona una fecha y al menos un método previsto de pago."}</p>
+      {avisoPromociones && activo === 3 ? <p role="alert" className="mt-3 text-sm text-destructive">{avisoPromociones}</p> : null}
       {!precios && !edicion ? <p role="status" className="mt-3 text-sm">Completa las etapas anteriores con precios y motivos válidos.</p> : null}
       {cargando ? <p role="status" className="mt-3 text-sm">Verificando disponibilidad…</p> : null}
       {error ? <p role="alert" className="mt-3 text-sm text-destructive">{mismaFecha ? "No se pudieron verificar fechas alternativas. Se conserva la fecha del pedido." : error}</p> : null}
@@ -300,11 +309,31 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
         </label>)}
         {!metodos.length ? <p className="text-sm text-muted-foreground">{aceptacion && mismosMetodos ? "El pedido no tiene métodos previstos registrados." : "Selecciona al menos un método."}</p> : null}
       </fieldset>
+      {precios && cotizacionEntrega ? <details className="mt-4 rounded-lg border border-border p-3 text-sm">
+        <summary className="cursor-pointer font-semibold">
+          Resumen del pedido · {formatCLP(cotizacionEntrega.totalEstimado)}
+        </summary>
+        <ul className="mt-2 space-y-2">
+          {promociones.map((grupo) => <li key={grupo.id}><OrderPromotionGroup grupo={grupo} /></li>)}
+          {precios.lineas.map((linea) => {
+            const presentacion = catalogo.find((item) => item.presentacionId === linea.presentacionId);
+            return <li key={linea.presentacionId} className="flex flex-wrap justify-between gap-x-3 border-b border-border py-1">
+              <span>{presentacion?.nombre} · {presentacion?.presentacionNombre} · {linea.cantidad} {presentacion && isFractionalKgItem(presentacion) ? "kg" : "presentaciones"}</span>
+              <span className="tabular-nums">{formatCLP(linea.totalFinal)}</span>
+            </li>;
+          })}
+        </ul>
+        <dl className="mt-3 space-y-1 tabular-nums">
+          <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatCLP(precios.subtotal)}</dd></div>
+          <div className="flex justify-between gap-3"><dt>Despacho</dt><dd>{formatCLP(cotizacionEntrega.costoEntrega)}</dd></div>
+        </dl>
+      </details> : null}
       <p className="mt-4 text-sm text-muted-foreground">Estas preferencias no representan pagos realizados, no generan abonos ni modifican la cuenta corriente.</p>
 
     </section>
     <section hidden={activo !== 4} id="confirmacion" aria-labelledby="confirmacion-titulo" className="scroll-mt-6 rounded-2xl border border-border bg-card p-4 sm:p-6">
       <h2 tabIndex={-1} id="confirmacion-titulo" className="text-xl font-semibold tracking-tight">5. Resumen preliminar</h2>
+      {avisoPromociones && activo === 4 && !bloqueado ? <p role="alert" className="mt-3 text-sm text-destructive">{avisoPromociones}</p> : null}
       {lineasResumen ? <div className="mt-4 space-y-5 text-sm">
         <dl className="grid gap-3 rounded-xl bg-muted/50 p-3 min-[480px]:grid-cols-2 sm:gap-4 sm:p-4 xl:grid-cols-4">
           {[
@@ -326,8 +355,14 @@ export function OrderDeliverySelection({ precios, lineas, catalogo, clienteNombr
         </dl>
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
           <div>
-            <h3 className="mb-2 font-semibold">Productos</h3>
-            <ul className="divide-y divide-border rounded-xl border border-border">
+            <h3 className="mb-2 font-semibold">{promociones.length || historicas.length ? "Productos y promociones" : "Productos"}</h3>
+            {historicas.length ? <ul aria-label="Promociones históricas" className="mb-2 space-y-2">
+              {historicas.map((grupo) => <li key={grupo.id}><OrderHistoricalPromotion promocion={grupo} /></li>)}
+            </ul> : null}
+            {promociones.length ? <ul aria-label="Grupos promocionales" className="mb-2 space-y-2">
+              {promociones.map((grupo) => <li key={grupo.id}><OrderPromotionGroup grupo={grupo} /></li>)}
+            </ul> : null}
+            <ul className="divide-y divide-border rounded-xl border border-border empty:hidden">
               {lineasResumen.map((linea) => {
                 const item = linea.presentacion;
                 const vigente = catalogo.find((presentacion) => presentacion.productoId === item?.productoId

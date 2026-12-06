@@ -83,7 +83,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                         solicitud: pedido.fechaCreacion,
                         ubicacion: pedido.nombreUbicacionSnapshot,
                         acciones: <>
-                          <RecycleOrderLink pedidoId={pedido.id} />
+                          {pedido.cantidadPromociones === 0 && <RecycleOrderLink pedidoId={pedido.id} />}
                           {verPedido}
                           {fechaEntregaDefinitiva(pedido) && <OrderDeliveryImage pedidoId={pedido.id} />}
                         </>,
@@ -96,7 +96,12 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                 }
                 return <li key={pedido.id} className={`${tarjetaPedido} ${filaPedido}`}>
                   <OrderListIdentity cliente={pedido.nombreClienteSnapshot} referencia={`Pedido ${pedido.numeroPedido}`} ubicacion={pedido.nombreUbicacionSnapshot} />
-                  <div><OrderStatusBadge estado={pedido.estado} /></div>
+                  <div className="space-y-1">
+                    <OrderStatusBadge estado={pedido.estado} />
+                    {pedido.cantidadPromociones > 0 && <p className="text-xs text-muted-foreground">
+                      {pedido.cantidadPromociones} {pedido.cantidadPromociones === 1 ? "promoción" : "promociones"}
+                    </p>}
+                  </div>
                   <OrderListData solicitud={pedido.fechaCreacion} ocultarEntrega importe={formatCLP(pedido.total)} etiquetaImporte="Total original" />
                   <div className={accionesPedido}>{verPedido}</div>
                 </li>;

@@ -25,6 +25,8 @@ const mensajesRpc: Record<string, string> = {
   PREPARACION_FECHA_NO_HABILITADA: "Preparación bloqueada: la fecha efectiva de entrega debe coincidir con hoy en America/Santiago. Si está vencida o no tiene fecha, requiere un flujo específico de reprogramación aún no disponible.",
   NO_AUTORIZADO: "No tienes permisos para esta operación.",
   PEDIDO_NO_ENCONTRADO: "El pedido ya no existe.",
+  PEDIDO_MODIFICADO: "El pedido cambió desde que lo abriste. Vuelve a abrir el detalle.",
+  TOTALES_INVALIDOS: "Los importes del pedido requieren revisión.",
   ESTADO_PEDIDO_INVALIDO: "El estado actual del pedido no permite esta operación.",
   MOTIVO_REQUERIDO: "Indica el motivo de la cancelación.",
   ITEM_PEDIDO_NO_ENCONTRADO: "No encontramos este producto del pedido.",
@@ -74,7 +76,12 @@ export async function aceptarPedidoAdmin(_: EstadoAceptacionPedido, datos: FormD
   const { data: sesion } = await supabase.auth.getUser();
   if (!sesion.user) return { error: "Tu sesión expiró. Inicia sesión nuevamente." };
 
-  const { error } = await supabase.rpc("aceptar_pedido_administrativo", { p_pedido_id: pedidoId });
+  const version = datos.get("version");
+  const { error } = typeof version === "string" && version
+    ? await supabase.rpc("guardar_y_aceptar_pedido_recibido", {
+      p_pedido_id: pedidoId, p_version: version, p_pedido: null,
+    })
+    : await supabase.rpc("aceptar_pedido_administrativo", { p_pedido_id: pedidoId });
   if (error) return { error: mensajesRpc[error.message] ?? "No fue posible aceptar el pedido." };
 
   revalidatePath("/admin");

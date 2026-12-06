@@ -3,6 +3,8 @@ import type { FechaEntregaDisponible } from "@/types/delivery";
 import { isValidCartQuantity } from "@/lib/cart-quantity";
 import type { cargarCatalogoPedido } from "@/app/(admin)/admin/pedidos/nuevo/actions";
 
+import { subtotalPromociones, type GrupoPromocionPedido, type SolicitudPromocionPedido } from "./pedido-promociones";
+
 export type PresentacionPedido = Awaited<ReturnType<typeof cargarCatalogoPedido>>[number];
 export type LineaPedidoBorrador = {
   presentacion: PresentacionPedido;
@@ -26,6 +28,7 @@ export type PedidoPreciosBorrador = {
     motivoAjuste: string | null;
     totalOriginal: number;
   }[];
+  promociones?: SolicitudPromocionPedido[];
   subtotal: number;
 };
 
@@ -55,9 +58,13 @@ export function leerAjusteTotalLinea(linea: LineaPedidoBorrador, totalOriginal: 
   return { totalOriginal, totalFinal, motivoAjuste: totalFinal === totalOriginal ? null : motivo };
 }
 
-export function crearBorradorPrecios(clienteId: string, ubicacionId: string, lineas: LineaPedidoBorrador[], catalogo: PresentacionPedido[]): PedidoPreciosBorrador | null {
-  if (!clienteId || !ubicacionId || !lineas.length || lineas.length > 100) return null;
-  const resultado: PedidoPreciosBorrador = { clienteId, ubicacionId, lineas: [], subtotal: 0 };
+export function crearBorradorPrecios(clienteId: string, ubicacionId: string, lineas: LineaPedidoBorrador[], catalogo: PresentacionPedido[], grupos: readonly GrupoPromocionPedido[] = []): PedidoPreciosBorrador | null {
+  const cantidadLineas = lineas.length + grupos.length;
+  if (!clienteId || !ubicacionId || cantidadLineas < 1 || cantidadLineas > 100) return null;
+  const subtotal = subtotalPromociones(grupos, IMPORTE_MAXIMO_PEDIDO);
+  if (subtotal === null) return null;
+  const resultado: PedidoPreciosBorrador = { clienteId, ubicacionId, lineas: [], subtotal };
+  if (grupos.length) resultado.promociones = grupos.map(({ promocionVersionId, unidades }) => ({ promocionVersionId, unidades }));
   const ids = new Set<string>();
   for (const linea of lineas) {
     const item = catalogo.find((actual) => actual.presentacionId === linea.presentacion.presentacionId && actual.productoId === linea.presentacion.productoId);
@@ -77,7 +84,7 @@ export type PedidoBorrador = PedidoPreciosBorrador & {
   metodosPagoPrevistos: MetodoPagoPrevisto[];
 };
 
-// Contrato auditado contra 20261105020000 y su adaptación 20261105030000.
+// Contrato de creación administrativa instalado en la Fase 09.1.
 // Habilitación compartida por interfaz y servidor.
 export const CONFIRMACION_ADMINISTRATIVA_HABILITADA: boolean = true;
 
@@ -88,6 +95,20 @@ export type CrearPedidoAdministrativoParametros = {
   p_clave_idempotencia: string;
   p_pedido: PedidoBorrador;
 };
+
+export function solicitudCabeEnRpc(pedido: PedidoBorrador) {
+  // jsonb::text incluye un espacio después de cada coma y cada separador de clave.
+  let espacios = 0;
+  const json = JSON.stringify(pedido, (_, valor: unknown) => {
+    if (Array.isArray(valor)) espacios += Math.max(0, valor.length - 1);
+    else if (valor && typeof valor === "object") {
+      const claves = Object.keys(valor).length;
+      espacios += claves + Math.max(0, claves - 1);
+    }
+    return valor;
+  });
+  return new TextEncoder().encode(json).length + espacios <= 262144;
+}
 
 export type CrearPedidoAdministrativoResultado = {
   pedido_id: string;

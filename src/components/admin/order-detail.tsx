@@ -11,6 +11,7 @@ import { UndeliveredOrderActions } from "@/components/admin/undelivered-order-ac
 import { AdministrativeCorrection } from "@/components/admin/administrative-correction";
 import { notFound } from "next/navigation";
 
+import { OrderHistoricalPromotion } from "@/components/admin/order-historical-promotions";
 import { OrderAcceptAction } from "@/components/admin/order-accept-action";
 import { OrderCancelAction } from "@/components/admin/order-cancel-action";
 import { DeliveryContactActions } from "@/components/admin/delivery-contact-actions";
@@ -34,11 +35,13 @@ import { obtenerHistorialPedido } from "@/lib/admin/pedido-historial";
 import { obtenerContextoEntrega } from "@/lib/admin/entrega-contexto";
 import { obtenerResumenContablePedido } from "@/lib/admin/pedido-contabilidad";
 import { OrderAccountingSection } from "@/components/admin/order-accounting-section";
-import { ExternalLink } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 
 export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, aceptarEditable = false }: { id: string; modal?: boolean; vistaRuta?: boolean; aceptarEditable?: boolean }) {
-  const [pedido, identidad] = await Promise.all([obtenerPedidoAdmin(id), obtenerIdentidadActual()]);
+  const [pedido, identidad] = await Promise.all([obtenerPedidoAdmin(id, !vistaRuta), obtenerIdentidadActual()]);
   if (!pedido) notFound();
+  const { normales, promociones } = pedido.productosComerciales;
+  const ahorroPromocional = promociones.reduce((total, promocion) => total + promocion.ahorro, BigInt(0));
   const resultadosEntrega = obtenerResultadosEntrega(pedido.estado === "entregado" ? [id] : []);
   const [contextoEntrega, contabilidad, historial, resultados, fallo] = await Promise.all([
     obtenerContextoEntrega(id, resultadosEntrega), obtenerResumenContablePedido(id), obtenerHistorialPedido(id, resultadosEntrega),
@@ -72,6 +75,27 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
   const indicadorContable = (tono: keyof typeof tonoJornada) => `${bloqueJornada} ${tonoJornada[tono]}`;
   const grupoContable = "grid min-w-0 grid-rows-[1fr_auto] gap-1.5 rounded-lg border border-border bg-muted/25 p-1.5";
 
+  const lineasNormales = <>
+    {normales.length === 0 && promociones.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No hay productos registrados.</p> : null}
+    {normales.length > 0 && <ul className="mt-3 divide-y divide-border">
+      {normales.map((item) => <li key={item.id} className={vistaRuta ? "grid min-w-0 items-start gap-2 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"}>
+        <div className={vistaRuta ? "flex min-w-0 items-center gap-2" : "col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"}>
+          <div className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-muted">
+            <CatalogImage image={item.rutaImagen ? { src: item.rutaImagen, alt: "", fit: "contain" } : undefined} fallback="package" sizes="40px" fallbackIconClassName="size-6" />
+          </div>
+          <div className={vistaRuta ? encabezadoProductoJornada : "min-w-0"}><h3 className={vistaRuta ? "text-sm font-semibold" : "font-medium text-foreground"}>{item.nombreProductoSnapshot}</h3><p className={vistaRuta ? presentacionProductoJornada : "mt-1 text-sm text-muted-foreground"}>{item.nombrePresentacionSnapshot ?? "Presentación no registrada"}</p></div>
+        </div>
+        <div className={vistaRuta ? cuadriculaDetalleJornada : "contents"}>
+          <dl className={vistaRuta ? "contents" : "grid grid-cols-2 gap-3 text-xs"}>
+            <div className={dato("planificado")}><dt className={vistaRuta ? undefined : "text-muted-foreground"}>Cantidad</dt><dd className={vistaRuta ? "font-semibold" : "mt-1 font-medium text-foreground"}>{formatearCantidadPedido(item.cantidad, item.unidadSnapshot)}</dd></div>
+            <div className={dato("informativo")}><dt className={vistaRuta ? undefined : "text-muted-foreground"}>Precio unitario (snapshot)</dt><dd className={vistaRuta ? "font-semibold" : "mt-1 font-medium text-foreground"}>{formatCLP(item.precioFinalUnitarioSnapshot)}</dd></div>
+          </dl>
+          <div className={vistaRuta ? dato("informativo") : "text-right text-sm"}><p className={vistaRuta ? undefined : "text-xs text-muted-foreground"}>Subtotal</p><p className={vistaRuta ? "font-semibold" : "mt-1 font-semibold tabular-nums text-foreground"}>{formatCLP(item.totalLinea)}</p></div>
+        </div>
+      </li>)}
+    </ul>}
+  </>;
+
   const detail = (
     <div className={vistaRuta ? "min-w-0 space-y-3 wrap-anywhere" : "min-w-0 space-y-4 [overflow-wrap:anywhere]"}>
       <header className={vistaRuta ? tarjeta : "flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between"}>
@@ -84,9 +108,11 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
       </header>
       <div className="flex flex-wrap items-start gap-2">
         {pedido.clienteId ? <OrderCustomerLink href={ROUTES.adminCustomer(pedido.clienteId)} variant="secondary">Ver cliente</OrderCustomerLink> : <span className="text-sm text-muted-foreground">Cliente titular no registrado</span>}
-        {pedido.estado === "entregado" ? <RecycleOrderLink pedidoId={pedido.id} /> : null}
+        {pedido.estado === "entregado" && promociones.length === 0 ? <RecycleOrderLink pedidoId={pedido.id} /> : null}
         {guia && <OrderDeliveryImage guia={guia} />}
-        {pedido.estado === "recibido" ? <OrderAcceptAction pedidoId={pedido.id} editable={aceptarEditable} /> : null}
+        {pedido.estado === "recibido" ? <OrderAcceptAction pedidoId={pedido.id}
+          editable={aceptarEditable}
+          version={pedido.versionAceptacion ?? undefined} /> : null}
         {pedido.estado === "confirmado" ? pedido.fechaEntrega ? <ActionLink href={`/admin/rutas?fecha=${pedido.fechaEntrega}`}>Ir a ruta</ActionLink> : <span className="text-sm text-muted-foreground">Sin fecha de entrega para ir a ruta</span> : null}
         {["preparando", "listo_despacho", "en_reparto"].includes(pedido.estado) ? <OrderOperationalAction pedidoId={pedido.id} estado={pedido.estado} preparacionEstado={pedido.preparacionEstado} preparacionPermitida={permisoPreparacion.permitida} /> : null}
         {["recibido", "en_revision", "confirmado", "programado", "preparando"].includes(pedido.estado) ? <OrderCancelAction pedidoId={pedido.id} /> : null}
@@ -154,25 +180,18 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
       </div>
       <div className={vistaRuta ? "grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]" : "grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"}>
         <section className={tarjeta}>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">Productos</h2>
-          {pedido.items.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No hay productos registrados.</p> : null}
-          <ul className="mt-3 divide-y divide-border">
-            {pedido.items.map((item) => <li key={item.id} className={vistaRuta ? "grid min-w-0 items-start gap-2 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"}>
-              <div className={vistaRuta ? "flex min-w-0 items-center gap-2" : "col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"}>
-                <div className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-muted">
-                  <CatalogImage image={item.rutaImagen ? { src: item.rutaImagen, alt: "", fit: "contain" } : undefined} fallback="package" sizes="40px" fallbackIconClassName="size-6" />
-                </div>
-                <div className={vistaRuta ? encabezadoProductoJornada : "min-w-0"}><h3 className={vistaRuta ? "text-sm font-semibold" : "font-medium text-foreground"}>{item.nombreProductoSnapshot}</h3><p className={vistaRuta ? presentacionProductoJornada : "mt-1 text-sm text-muted-foreground"}>{item.nombrePresentacionSnapshot ?? "Presentación no registrada"}</p></div>
-              </div>
-              <div className={vistaRuta ? cuadriculaDetalleJornada : "contents"}>
-                <dl className={vistaRuta ? "contents" : "grid grid-cols-2 gap-3 text-xs"}>
-                  <div className={dato("planificado")}><dt className={vistaRuta ? undefined : "text-muted-foreground"}>Cantidad</dt><dd className={vistaRuta ? "font-semibold" : "mt-1 font-medium text-foreground"}>{formatearCantidadPedido(item.cantidad, item.unidadSnapshot)}</dd></div>
-                  <div className={dato("informativo")}><dt className={vistaRuta ? undefined : "text-muted-foreground"}>Precio unitario (snapshot)</dt><dd className={vistaRuta ? "font-semibold" : "mt-1 font-medium text-foreground"}>{formatCLP(item.precioFinalUnitarioSnapshot)}</dd></div>
-                </dl>
-                <div className={vistaRuta ? dato("informativo") : "text-right text-sm"}><p className={vistaRuta ? undefined : "text-xs text-muted-foreground"}>Subtotal</p><p className={vistaRuta ? "font-semibold" : "mt-1 font-semibold tabular-nums text-foreground"}>{formatCLP(item.totalLinea)}</p></div>
-              </div>
-            </li>)}
-          </ul>
+          {vistaRuta
+            ? <><h2 className="text-sm font-semibold tracking-tight text-foreground">Productos</h2>{lineasNormales}</>
+            : <details open className="group/productos">
+                <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                  <h2 className="text-sm font-semibold tracking-tight text-foreground">{promociones.length ? "Productos y promociones" : "Productos"}</h2>
+                  <ChevronDown className="size-4 text-muted-foreground group-open/productos:rotate-180" aria-hidden="true" />
+                </summary>
+                {lineasNormales}
+                {promociones.length > 0 && <ul className="mt-2 space-y-2">
+                  {promociones.map((promocion) => <li key={promocion.id}><OrderHistoricalPromotion promocion={promocion} /></li>)}
+                </ul>}
+              </details>}
         </section>
 
         <section className={tarjeta}>
@@ -180,6 +199,7 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
           <dl className="mt-3 grid gap-2 text-sm">
             {pedido.preparacionEstado ? <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Preparación</dt><dd className="font-medium text-foreground">{pedido.preparacionEstado === "incompleta" ? "Incompleta" : pedido.preparacionEstado === "completa" ? "Completa" : "Pendiente"}</dd></div> : null}
             <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Subtotal</dt><dd>{formatCLP(pedido.subtotal)}</dd></div>
+            {promociones.length > 0 && <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Ahorro incluido en el subtotal</dt><dd>{formatCLP(ahorroPromocional)}</dd></div>}
             <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Costo entrega</dt><dd>{formatCLP(pedido.costoEntrega)}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Descuento</dt><dd>{formatCLP(pedido.descuento)}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Pago previsto</dt><dd className="text-right font-medium text-foreground">{pagoPrevisto}</dd></div>

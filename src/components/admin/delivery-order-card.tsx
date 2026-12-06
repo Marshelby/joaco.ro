@@ -1,3 +1,4 @@
+import { PreparationOrderProducts } from "@/components/admin/preparation-order-products";
 import { OrderDeliveryImage } from "@/components/admin/order-delivery-image";
 import { fechaEntregaDefinitiva } from "@/lib/admin/guia-entrega";
 import { DeliveryResult, esResultadoEntrega } from "@/components/admin/delivery-result";
@@ -46,6 +47,9 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
   const Contenedor = compacta ? "details" : "div";
   const ContenedorProductos = "details";
   const ControlProducto = compacta ? PreparationCompactItemControl : PreparationItemControl;
+  const permiteEditar = (pedido.estado === "preparando" || (compacta && pedido.estado === "confirmado")) &&
+    permisoPreparacion.permitida && !soloLecturaRuta;
+  const vistaPreparacion = pedido.estado !== "en_reparto" && !pedido.contextoEntrega.salida;
   // El encabezado cuenta únicamente cantidades persistidas, sin depender de la confirmación final.
   const preparados = contarProductosPreparados(pedido);
 
@@ -90,7 +94,7 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
         </summary>
         <div className="border-t border-border px-3">
           {pedido.items.length ? <GuardadoPreparacionPedido><ul className="divide-y divide-border">
-            {pedido.items.map(item => <PreparationCompactItemControl key={item.id} item={item} version={pedido.versionPreparacion} soloPreparacion soloLectura={!((pedido.estado === "preparando" || (compacta && pedido.estado === "confirmado")) && permisoPreparacion.permitida && !soloLecturaRuta)} />)}
+            <PreparationOrderProducts pedido={pedido} renderItem={item => <PreparationCompactItemControl key={item.id} item={item} version={pedido.versionPreparacion} soloPreparacion soloLectura={!permiteEditar} />} />
           </ul></GuardadoPreparacionPedido> : <p className="py-3 text-sm text-muted-foreground">No hay productos registrados en este pedido.</p>}
           {pedido.contextoEntrega.disponible && pedido.contextoEntrega.observacion ? <p className="border-t border-border py-2 text-xs text-muted-foreground whitespace-pre-wrap break-words"><span className="font-semibold">Observación: </span>{pedido.contextoEntrega.observacion.texto}</p> : null}
         </div>
@@ -164,9 +168,13 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
               <h4 className="text-sm font-semibold text-foreground">Productos</h4>
               {pedido.items.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No hay productos registrados en este pedido.</p> : (
                 <GuardadoPreparacionPedido><ul className="mt-2 divide-y divide-border">
-                  {pedido.items.map((item) => (pedido.estado === "preparando" || (compacta && pedido.estado === "confirmado")) && permisoPreparacion.permitida && !soloLecturaRuta ? (
+                  {vistaPreparacion ? <PreparationOrderProducts pedido={pedido} renderItem={item => permiteEditar ? (
                     <li key={item.id} className="list-none"><ul><ControlProducto item={item} version={pedido.versionPreparacion} /></ul></li>
+                  ) : item.referencia ? (
+                    <PreparationCompactItemControl key={item.id} item={item} version={pedido.versionPreparacion} soloPreparacion soloLectura />
                   ) : (
+                    <DeliveryProductDetail key={item.id} item={item} contexto={pedido.contextoEntrega} />
+                  )} /> : pedido.items.map(item => (
                     <DeliveryProductDetail key={item.id} item={item} contexto={pedido.contextoEntrega} />
                   ))}
                 </ul></GuardadoPreparacionPedido>

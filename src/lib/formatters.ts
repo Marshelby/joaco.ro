@@ -1,5 +1,5 @@
 import { esFechaCalendario, formatearFechaCalendario, formatearInstanteSantiago } from "@/lib/operational-date";
-export function formatCLP(value: number) {
+export function formatCLP(value: number | bigint) {
   return new Intl.NumberFormat("es-CL", {
     style: "currency",
     currency: "CLP",

@@ -1,17 +1,20 @@
 "use server";
 
-import { hasQuantityPrecision } from "@/lib/cart-quantity";
+import { hasQuantityPrecision, isFractionalKgItem } from "@/lib/cart-quantity";
 import { crearClienteSupabaseServidor } from "@/lib/supabase/server";
 import { obtenerFechasEntregaDisponibles } from "@/lib/delivery-availability";
 import { revalidatePath } from "next/cache";
-import { aceptarPedidoAdmin } from "../actions";
 import { z } from "zod";
 import { administradorComercial, leerFichaComercial } from "@/lib/admin/cliente-comercial";
 import { obtenerClienteAdmin, obtenerClientesAdmin } from "@/lib/admin/clientes";
-import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, totalLineaPedido, type LineaPedidoBorrador, type PedidoBorrador, type PresentacionPedido, type CrearPedidoAdministrativoParametros, type CrearPedidoAdministrativoResultado, type ConfirmarPedidoAdministrativoRespuesta } from "@/lib/admin/pedido-borrador";
+import { CONFIRMACION_ADMINISTRATIVA_HABILITADA, IMPORTE_MAXIMO_PEDIDO, solicitudCabeEnRpc, totalLineaPedido, type LineaPedidoBorrador, type PedidoBorrador, type PresentacionPedido, type CrearPedidoAdministrativoParametros, type CrearPedidoAdministrativoResultado, type ConfirmarPedidoAdministrativoRespuesta } from "@/lib/admin/pedido-borrador";
 import { PAYMENT_INTENT_OPTIONS, esMetodoPagoPrevisto } from "@/lib/payment-intent";
 import { cotizarDespacho } from "@/lib/delivery-pricing";
 import { ROUTES } from "@/config/routes";
+import { obtenerPedidoAdmin, pedidoTienePromociones } from "@/lib/admin/pedidos";
+
+import { exigirSesionAdminPromociones, listarPromociones, obtenerDetallePromocion, obtenerFotosComponentesPromocion, proyectoSupabasePromociones } from "@/lib/admin/promociones";
+import { fichaPromocionPedido, referenciaPromocionPedido, solicitudPromocionPedido, type FichaPromocionPedido, type ReferenciaPromocionPedido, type TarjetaPromocionPedido } from "@/lib/admin/pedido-promociones";
 
 const importe = z.number().int().nonnegative().max(IMPORTE_MAXIMO_PEDIDO);
 // Solo estructura y límites de transporte. La RPC verifica referencias,
@@ -24,10 +27,14 @@ const pedidoConfirmacion: z.ZodType<PedidoBorrador> = z.strictObject({
     cantidad: z.number().positive().max(100000).refine(hasQuantityPrecision),
     precioReferencia: importe.positive(), totalFinal: importe,
     motivoAjuste: z.string().max(1000).nullable(), totalOriginal: importe,
-  })).min(1).max(100),
+  })).max(100),
+  promociones: z.array(solicitudPromocionPedido).max(100).optional(),
   subtotal: importe,
   fechaEntrega: z.iso.date(),
   metodosPagoPrevistos: z.array(z.enum(PAYMENT_INTENT_OPTIONS)).min(1).max(3),
+}).refine((pedido) => {
+  const cantidad = pedido.lineas.length + (pedido.promociones?.length ?? 0);
+  return cantidad >= 1 && cantidad <= 100;
 });
 const edicionPedidoRecibido = z.strictObject({
   clienteId: z.uuid().nullable(), ubicacionId: z.uuid().nullable(),
@@ -41,7 +48,7 @@ const edicionPedidoRecibido = z.strictObject({
       cantidad: z.number().positive().max(100000).refine(hasQuantityPrecision), precioReferencia: importe,
       totalOriginal: importe, totalFinal: importe, motivoAjuste: z.string().max(1000).nullable(),
     }),
-  ])).min(1).max(100),
+  ])).max(100),
   subtotal: importe, costoEntrega: importe, total: importe,
 });
 export type EdicionPedidoRecibido = z.infer<typeof edicionPedidoRecibido>;
@@ -54,19 +61,32 @@ const comprobanteConfirmacion: z.ZodType<CrearPedidoAdministrativoResultado> = z
   subtotal: importe, costo_entrega: importe, descuento: importe, total: importe,
 });
 
-export async function confirmarPedidoAdministrativo(entrada: CrearPedidoAdministrativoParametros): Promise<ConfirmarPedidoAdministrativoRespuesta> {
+export async function confirmarPedidoAdministrativo(entrada: CrearPedidoAdministrativoParametros, identidad: string): Promise<ConfirmarPedidoAdministrativoRespuesta> {
   let db: Awaited<ReturnType<typeof administradorComercial>>;
   try {
     db = await administradorComercial();
+    const { data: { user }, error } = await db.auth.getUser();
+    if (error || user?.id !== identidad) {
+      return { ok: false, mensaje: "Vuelve a iniciar sesión con la cuenta administradora que abrió el borrador y reintenta." };
+    }
   } catch {
-    return { ok: false, mensaje: "No fue posible validar tu sesión administrativa. Inicia sesión con una cuenta administradora y reintenta." };
+    return { ok: false, mensaje: "No fue posible validar tu sesión administrativa. Inicia sesión con la cuenta que abrió el borrador y reintenta." };
   }
   if (!CONFIRMACION_ADMINISTRATIVA_HABILITADA) {
     return { ok: false, mensaje: "La confirmación administrativa está deshabilitada. Tu borrador se conserva en esta página." };
   }
   const parametros = parametrosConfirmacion.safeParse(entrada);
   if (!parametros.success) return { ok: false, mensaje: "El borrador contiene datos inválidos. Revisa las etapas antes de confirmar." };
+  if (!solicitudCabeEnRpc(parametros.data.p_pedido)) {
+    return { ok: false, mensaje: "El pedido excede el tamaño permitido. Reduce la extensión de los motivos de ajuste." };
+  }
+  if (parametros.data.p_pedido.promociones?.length
+    && process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "") !== proyectoSupabasePromociones) {
+    return { ok: false, mensaje: "Las promociones requieren el proyecto Supabase de Hidro Leufú." };
+  }
   try {
+    // La RPC verifica primero el intento registrado, incluso si la promoción
+    // dejó de estar activa después de una creación exitosa.
     const { data, error } = await db.rpc("crear_pedido_administrativo", parametros.data);
     if (error) {
       // Solo errores de negocio posteriores a la búsqueda idempotente prueban
@@ -82,12 +102,32 @@ export async function confirmarPedidoAdministrativo(entrada: CrearPedidoAdminist
         "PRECIO_REFERENCIA_DESACTUALIZADO", "CANTIDAD_INVALIDA", "LIMITE_IMPORTE",
         "TOTAL_ORIGINAL_INCORRECTO", "MOTIVO_PRECIO_REQUERIDO", "MOTIVO_SIN_AJUSTE",
         "SUBTOTAL_INCORRECTO", "FECHA_ENTREGA_NO_DISPONIBLE",
+        "PROMOCION_SOLICITUD_INVALIDA", "PROMOCION_UNIDADES_INVALIDAS",
+        "PROMOCION_VERSION_NO_ACTIVA_O_NO_PUBLICADA", "PROMOCION_VERSION_NO_PUBLICADA",
+        "PROMOCION_COMPONENTE_NO_DISPONIBLE", "PROMOCION_COMPONENTE_INCOMPATIBLE",
+        "PROMOCION_TOTAL_ORIGINAL_FUERA_DE_RANGO", "PROMOCION_CANTIDAD_EXPANDIDA_FUERA_DE_RANGO",
+        "PROMOCION_PRECIO_DEBE_SER_MENOR_AL_ORIGINAL_Y_MAYOR_A_CERO", "PROMOCION_IMPORTES_NO_CONCILIADOS",
+        "PROMOCION_REQUIERE_READ_COMMITTED", "SUBTOTAL_PROMOCIONAL_NO_CONCILIADO",
       ]);
       const resultadoIncierto = !erroresSinCreacion.has(error.message)
         || !["P0001", "40001"].includes(error.code);
       const mensajes: Record<string, string> = {
         NO_AUTORIZADO: "Tu sesión no tiene permisos administrativos. Vuelve a iniciar sesión.",
-        CLAVE_IDEMPOTENCIA_EN_USO: "No fue posible recuperar este intento con la sesión y el contenido originales. Conservamos la clave; vuelve a la cuenta administradora que inició el intento.",
+        CLAVE_IDEMPOTENCIA_EN_USO: "La clave de este intento está asociada a otra solicitud o cuenta. Conservamos el borrador y la clave. Revisa el pedido con la cuenta administradora que inició el intento.",
+        PROMOCION_VERSION_NO_ACTIVA_O_NO_PUBLICADA: "Una versión promocional dejó de estar vigente. En el paso 2, quita el grupo y elige una promoción activa si corresponde.",
+        PROMOCION_VERSION_NO_PUBLICADA: "Una promoción dejó de estar publicada. Revisa los grupos en el paso 2.",
+        PROMOCION_COMPONENTE_NO_DISPONIBLE: "Un componente promocional dejó de estar disponible. Revisa la composición y quita el grupo afectado en el paso 2.",
+        PROMOCION_COMPONENTE_INCOMPATIBLE: "La presentación física de un componente cambió. Quita el grupo afectado en el paso 2 y elige una promoción compatible.",
+        PROMOCION_UNIDADES_INVALIDAS: "Revisa las unidades de cada pack en el paso 2.",
+        PROMOCION_TOTAL_ORIGINAL_FUERA_DE_RANGO: "El importe original de un pack supera el límite. Reduce sus unidades.",
+        PROMOCION_CANTIDAD_EXPANDIDA_FUERA_DE_RANGO: "La cantidad física de un componente supera el límite. Reduce las unidades del pack.",
+        PROMOCION_SOLICITUD_INVALIDA: "Revisa las promociones y cantidades en el paso 2.",
+        PROMOCION_IMPORTES_NO_CONCILIADOS: "Los importes publicados de una promoción requieren revisión. Conservamos el borrador.",
+        PROMOCION_PRECIO_DEBE_SER_MENOR_AL_ORIGINAL_Y_MAYOR_A_CERO: "Una promoción tiene un precio publicado inválido. Revisa los grupos en el paso 2.",
+        SUBTOTAL_PROMOCIONAL_NO_CONCILIADO: "Los importes de las promociones no coinciden con el subtotal. Revisa el borrador.",
+        PROMOCION_REQUIERE_READ_COMMITTED: "La confirmación promocional requiere revisar la configuración de la conexión. Tu borrador se conserva.",
+        LIMITE_LINEAS: "El pedido admite hasta 100 líneas normales y grupos promocionales en conjunto.",
+        LIMITE_IMPORTE: "El importe supera el límite admitido. Ajusta cantidades o precios.",
         PRECIO_REFERENCIA_DESACTUALIZADO: "Cambió un precio de referencia. Revisa el catálogo y los precios antes de reintentar.",
         FECHA_ENTREGA_NO_DISPONIBLE: "La fecha de entrega dejó de estar disponible. Actualiza las fechas y selecciona otra.",
         CLIENTE_INVALIDO: "El cliente ya no está disponible. Revisa la selección del cliente.",
@@ -100,7 +140,7 @@ export async function confirmarPedidoAdministrativo(entrada: CrearPedidoAdminist
         NOMBRE_UBICACION_REQUERIDO: "La ubicación comercial requiere un nombre o dirección antes de confirmar.",
         CANTIDAD_INVALIDA: "Revisa las cantidades permitidas para cada presentación.",
         MOTIVO_PRECIO_REQUERIDO: "Completa el motivo de cada ajuste de total.",
-        SUBTOTAL_INCORRECTO: "El subtotal no coincide con las líneas. Revisa los precios antes de confirmar.",
+        SUBTOTAL_INCORRECTO: "El subtotal no coincide con los precios vigentes de las líneas y promociones. Revisa los pasos 2 y 3 antes de confirmar.",
         TOTAL_ORIGINAL_INCORRECTO: "Un total original no coincide con el catálogo. Revisa los precios y cantidades.",
       };
       return { ok: false, resultadoIncierto, mensaje: mensajes[error.message] ?? "No fue posible confirmar el pedido. Conservamos tu borrador; reintenta sin modificarlo para recuperar el resultado del mismo intento." };
@@ -210,6 +250,9 @@ export async function cargarPedidoParaReciclar(id: string) {
   if (error || !pedido || !["entregado", "entrega_fallida"].includes(pedido.estado)) {
     throw new Error("Solo puedes reciclar pedidos entregados o no entregados disponibles.");
   }
+  if (await pedidoTienePromociones(db, pedidoId)) {
+    throw new Error("El reciclaje de pedidos con promociones todavía no está disponible.");
+  }
   const inicial = await cargarClientePedido(pedido.cliente_id);
   const ubicacionId = inicial.ubicaciones.find(u => u.id === pedido.direccion_cliente_id)?.id;
   const advertencias: string[] = [];
@@ -256,7 +299,7 @@ export async function cargarPedidoParaAceptar(id: string) {
   const leerLineas = async () => {
     const consulta = () => db.from("items_pedido")
       .select("id,producto_id,presentacion_producto_id,cantidad,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,precio_final_unitario_snapshot,modo_cantidad_snapshot,total_linea,productos(ruta_imagen),vinculos_items_posible_pedido(item_pedido_id),auditoria_precios_pedido_administrativo(motivo,total_original,precio_referencia)")
-      .eq("pedido_id", pedidoId).order("id");
+      .eq("pedido_id", pedidoId).is("pedido_promocion_id", null).order("id");
     const items = [];
     for (;;) {
       const { data, error } = await consulta().range(items.length, items.length + 199);
@@ -265,14 +308,27 @@ export async function cargarPedidoParaAceptar(id: string) {
       items.push(...data);
     }
   };
-  const [cliente, items] = await Promise.all([
+  const [cliente, items, detalle] = await Promise.all([
     pedido.cliente_id ? cargarClientePedido(pedido.cliente_id).catch(() => null) : null,
     leerLineas(),
+    obtenerPedidoAdmin(pedidoId, true),
   ]);
   const { data: vigente, error: errorVigencia } = await db.from("pedidos")
     .select("id").eq("id", pedidoId).eq("estado", "recibido")
     .eq("fecha_actualizacion", pedido.fecha_actualizacion).maybeSingle();
-  if (errorVigencia || !vigente) throw new Error("El pedido cambió durante la lectura.");
+  if (errorVigencia || !vigente || !detalle || detalle.versionAceptacion !== pedido.fecha_actualizacion) throw new Error("El pedido cambió durante la lectura.");
+
+  const promociones = detalle.productosComerciales.promociones.map((grupo) => ({
+    ...grupo,
+    subtotal: String(grupo.subtotal),
+    precioPack: String(grupo.precioPack),
+    ahorro: String(grupo.ahorro),
+    componentes: grupo.componentes.map((item) => ({
+      ...item, referencia: { ...item.referencia, totalOriginal: String(item.referencia.totalOriginal) },
+    })),
+  }));
+  const subtotalPromocional = promociones.reduce((total, grupo) =>
+    grupo.componentes.reduce((subtotal, item) => subtotal + item.totalLinea, total), 0);
 
   // Una dirección de checkout puede pertenecer al ámbito de cuenta.
   const ubicacionId = pedido.direccion_cliente_id ?? "";
@@ -328,6 +384,7 @@ export async function cargarPedidoParaAceptar(id: string) {
       clienteNombre: String(pedido.nombre_cliente_snapshot),
       ubicacionResumen: [pedido.nombre_ubicacion_snapshot, pedido.direccion_snapshot, pedido.comuna_snapshot, pedido.region_snapshot].filter(Boolean).join(" · "),
       lineas: referencias.map((linea) => linea.original),
+      promociones, subtotalPromocional,
       subtotal: Number(pedido.subtotal), costoEntrega: Number(pedido.costo_entrega),
       descuento: Number(pedido.descuento), total: Number(pedido.total),
     },
@@ -346,25 +403,7 @@ export async function confirmarPedidoRecibido(id: string, version: string, cambi
   const pedidoId = z.uuid().safeParse(id);
   if (!pedidoId.success) return { ok: false as const, mensaje: "No fue posible identificar el pedido." };
   const destino = ROUTES.adminOrder(pedidoId.data);
-  if (cambios === null) {
-    const revision = await consultarRevisionPedidoAsistente(pedidoId.data).catch(() => null);
-    if (!revision || revision.estado !== "recibido" || revision.version !== version) {
-      return { ok: false as const, mensaje: "El pedido cambió o no fue posible verificar su versión. Revisa el pedido oficial." };
-    }
-    const datos = new FormData();
-    datos.set("pedidoId", pedidoId.data);
-    const respuesta = await aceptarPedidoAdmin({}, datos);
-    if (!respuesta.aceptado) {
-      if (!respuesta.error || respuesta.error === "No fue posible aceptar el pedido.") throw new Error("RESULTADO_ACEPTACION_INCIERTO");
-      return { ok: false as const, mensaje: respuesta.error };
-    }
-    revalidatePath("/admin/pedidos/entregas/[fecha]", "page");
-    revalidatePath("/mi-cuenta/pedidos");
-    revalidatePath(`/mi-cuenta/pedidos/${pedidoId.data}`);
-    return { ok: true as const, destino };
-  }
-
-  const parametros = edicionPedidoRecibido.safeParse(cambios);
+  const parametros = edicionPedidoRecibido.nullable().safeParse(cambios);
   if (!parametros.success || !z.iso.datetime({ offset: true }).safeParse(version).success) {
     return { ok: false as const, mensaje: "Revisa los datos del pedido antes de confirmar." };
   }
@@ -383,7 +422,10 @@ export async function confirmarPedidoRecibido(id: string, version: string, cambi
       throw new Error("RESULTADO_ACEPTACION_INCIERTO");
     }
     const mensajes: Record<string, string> = {
-      PGRST202: "El guardado de cambios requiere aplicar primero guardar_y_aceptar_pedido_recibido.sql.",
+      PGRST202: "La aceptación requiere aplicar el SQL de la fase 09.3.1.",
+      COMPONENTE_PROMOCIONAL_PROTEGIDO: "Los componentes históricos de las promociones están protegidos.",
+      REGIMEN_PROMOCIONAL_NO_COMPATIBLE: "El pedido promocional requiere el régimen entrega_v1.",
+      TOTAL_PACTADO_PROMOCIONAL_INCONSISTENTE: "El subtotal del pedido promocional requiere revisión.",
       PEDIDO_MODIFICADO: "El pedido cambió desde que lo abriste. Vuelve a Pedidos y revisa su estado.",
       PEDIDO_CON_REFERENCIAS: "El pedido tiene registros vinculados que impiden editarlo desde este asistente.",
       LINEA_CON_HISTORIAL: "Una línea tiene historial vinculado y debe conservar sus valores.",
@@ -423,9 +465,89 @@ export async function confirmarBorradorAdmin(
     | { tipo: "crear"; parametros: CrearPedidoAdministrativoParametros }
     | { tipo: "aceptar"; id: string; version: string; cambios: EdicionPedidoRecibido | null },
 ) {
-  // La identidad esperada y la acción existente se comprueban en la misma solicitud.
+  if (intento.tipo === "crear") {
+    return confirmarPedidoAdministrativo(intento.parametros, z.uuid().parse(identidad));
+  }
   await comprobarIdentidadBorrador(identidad);
-  return intento.tipo === "crear"
-    ? confirmarPedidoAdministrativo(intento.parametros)
-    : confirmarPedidoRecibido(intento.id, intento.version, intento.cambios);
+  return confirmarPedidoRecibido(intento.id, intento.version, intento.cambios);
+}
+
+export async function cargarPromocionesPedido(): Promise<TarjetaPromocionPedido[]> {
+  const { resultados } = await listarPromociones("", "activas");
+  return resultados.flatMap(({ id, version, componentes }) => {
+    const resumen = version?.resumen;
+    if (!version || !resumen || !componentes.length) return [];
+    return [{
+      promocionId: id, promocionVersionId: version.id, nombre: version.nombre,
+      precio: resumen.total_promocional_clp, original: resumen.total_original_clp,
+      rutaImagen: componentes.find((item) => item.productos?.ruta_imagen)?.productos?.ruta_imagen ?? null,
+    }];
+  });
+}
+
+async function leerPromocionPedido(id: string, versionId: string) {
+  const detalle = await obtenerDetallePromocion(id, versionId);
+  const version = detalle?.version;
+  if (!detalle || detalle.activaId !== versionId || version?.id !== versionId || !version.publicadaEn || !version.resumen) return null;
+  return {
+    promocionId: id, promocionVersionId: versionId, nombre: version.nombre,
+    precio: version.resumen.total_promocional_clp, original: version.resumen.total_original_clp,
+    componentes: detalle.componentes.map((item) => ({
+      posicion: item.posicion, productoId: item.producto_id, presentacionId: item.presentacion_producto_id,
+      nombre: item.nombre_producto_snapshot, presentacion: item.nombre_presentacion_snapshot,
+      unidad: item.unidad_snapshot, modo: item.modo_cantidad_snapshot, cantidad: item.cantidad,
+      cantidadPresentacion: item.cantidad_presentacion_snapshot,
+    })),
+  } satisfies Omit<FichaPromocionPedido, "rutaImagen">;
+}
+
+export async function cargarPromocionPedido(id: string, versionId: string): Promise<FichaPromocionPedido | null> {
+  const ficha = await leerPromocionPedido(z.uuid().parse(id), z.uuid().parse(versionId));
+  if (!ficha) return null;
+  const fotos = await obtenerFotosComponentesPromocion(ficha.componentes.map((item) => item.productoId));
+  const rutaImagen = ficha.componentes.map((item) => fotos.get(item.productoId)).find(Boolean) ?? null;
+  return fichaPromocionPedido.parse({ ...ficha, rutaImagen });
+}
+
+export async function revalidarPromocionesPedido(entrada: ReferenciaPromocionPedido[]) {
+  const grupos = z.array(referenciaPromocionPedido).max(100).parse(entrada);
+  const db = await exigirSesionAdminPromociones();
+  const versiones = [...new Map(grupos.map((grupo) => [grupo.promocionVersionId, grupo.promocionId])).entries()];
+  const fichas = new Map<string, Awaited<ReturnType<typeof leerPromocionPedido>>>();
+  for (let inicio = 0; inicio < versiones.length; inicio += 8) {
+    const lote = await Promise.all(versiones.slice(inicio, inicio + 8).map(async ([versionId, id]) =>
+      [versionId, await leerPromocionPedido(id, versionId)] as const));
+    for (const [versionId, ficha] of lote) fichas.set(versionId, ficha);
+  }
+
+  type PresentacionFisica = { id: string; producto_id: string; unidad: string; cantidad: string; nombre: string };
+  const ids = [...new Set([...fichas.values()].flatMap((ficha) => ficha?.componentes.map((item) => item.presentacionId) ?? []))];
+  const presentaciones = new Map<string, PresentacionFisica>();
+  for (let inicio = 0; inicio < ids.length; inicio += 100) {
+    const { data, error } = await db.from("presentaciones_producto")
+      .select("id,producto_id,unidad,cantidad:cantidad::text,nombre,productos!inner(activo,disponible,categorias!inner(activa))")
+      .in("id", ids.slice(inicio, inicio + 100))
+      .eq("activa", true).eq("productos.activo", true).eq("productos.disponible", true)
+      .eq("productos.categorias.activa", true)
+      .overrideTypes<PresentacionFisica[], { merge: false }>();
+    if (error) throw new Error("No fue posible verificar los componentes promocionales.");
+    for (const item of data) presentaciones.set(item.id, item);
+  }
+
+  const decimalCanonico = (cantidad: string) => cantidad.includes(".") ? cantidad.replace(/0+$/, "").replace(/\.$/, "") : cantidad;
+  return grupos.flatMap((grupo) => {
+    const ficha = fichas.get(grupo.promocionVersionId);
+    const invalido = (mensaje: string) => [{ id: grupo.id, mensaje }];
+    if (!ficha || ficha.promocionId !== grupo.promocionId) return invalido("La versión guardada dejó de estar vigente.");
+    if (ficha.precio !== grupo.precio || ficha.original !== grupo.original) return invalido("Cambió el importe publicado del pack.");
+    for (const item of ficha.componentes) {
+      const actual = presentaciones.get(item.presentacionId);
+      if (!actual || actual.producto_id !== item.productoId) return invalido("Uno de sus componentes dejó de estar disponible.");
+      const fraccionable = isFractionalKgItem({ unidad: actual.unidad, cantidadPresentacion: Number(actual.cantidad), presentacionNombre: actual.nombre });
+      const modo = fraccionable ? "kg_fraccionable" : /(saco|malla|caja|paquete|docena)/i.test(actual.nombre) ? "presentacion_cerrada" : "unidad";
+      if (actual.unidad !== item.unidad || decimalCanonico(actual.cantidad) !== decimalCanonico(item.cantidadPresentacion)
+        || modo !== item.modo) return invalido("Cambió la presentación física de uno de sus componentes.");
+    }
+    return [];
+  });
 }

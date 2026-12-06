@@ -11,6 +11,8 @@ import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-
 import type { ModoCantidadSnapshot, PreparacionEstado } from "@/lib/order-preparation";
 import type { MetodoPagoPrevisto } from "@/lib/payment-intent";
 
+import { agruparProductosPedido, type PromocionHistoricaPedido, type ReferenciaComponentePedido } from "@/lib/admin/pedido-promociones-historicas";
+
 export type EstadoPedidoAdmin = "recibido" | "en_revision" | "confirmado" | "programado" | "preparando" | "listo_despacho" | "en_reparto" | "entregado" | "entrega_fallida" | "cancelado";
 
 export type PedidoAdminListado = {
@@ -54,6 +56,7 @@ export type ItemPreparacionPedidoAdmin = {
   precioUnitarioHistorico?: number;
   totalFinalAdministrativo?: number | null;
   importeCalculado?: string | null;
+  referencia?: { grupoId: string; versionId: string; totalAsignado: string };
   importeOperativo: number | null;
   cantidadFaltante: number;
   motivoFaltante: string | null;
@@ -78,6 +81,7 @@ export type PedidoEntregaAdmin = PedidoAdminListado & {
   telefonoClienteSnapshot: string | null;
   zonaEntrega: string | null;
   items: readonly ItemPreparacionPedidoAdmin[];
+  productosPreparacion?: ReturnType<typeof agruparProductosPedido<ItemPreparacionPedidoAdmin>>;
 };
 
 export type ResumenProductoEntrega = {
@@ -99,6 +103,7 @@ export type DetalleEntregaAdmin = {
 
 export type PedidoAdminDetalle = PedidoAdminListado & {
   clienteId: string | null;
+  versionAceptacion: string | null;
   historialPrecios: readonly AjustePrecioPedidoAdmin[] | null;
   telefonoClienteSnapshot: string | null;
   emailClienteSnapshot: string | null;
@@ -117,6 +122,10 @@ export type PedidoAdminDetalle = PedidoAdminListado & {
   metodosPagoPrevistos: readonly MetodoPagoPrevisto[] | null;
   observacionGeneral: string | null;
   items: readonly ItemPedidoAdmin[];
+  productosComerciales: {
+    normales: ItemPedidoAdmin[];
+    promociones: PromocionHistoricaPedido[];
+  };
 };
 
 export type AjustePrecioPedidoAdmin = {
@@ -156,6 +165,13 @@ type ItemPedidoFila = {
   cantidad: number | string;
   precio_final_unitario_snapshot: number | string;
   total_linea: number | string;
+  producto_id?: string | null;
+  presentacion_producto_id?: string | null;
+  pedido_promocion_id?: string | null;
+  promocion_version_id?: string | null;
+  promocion_componente_id?: string | null;
+  promocion_total_original_clp?: number | string | null;
+  modo_cantidad_snapshot?: ModoCantidadSnapshot | null;
 };
 
 type PedidoEntregaFila = PedidoListadoFila & {
@@ -171,6 +187,8 @@ type PedidoEntregaFila = PedidoListadoFila & {
 };
 
 type ItemPedidoEntregaFila = {
+  pedido_promocion_id: string | null;
+  promocion_version_id: string | null;
   id: string;
   pedido_id: string;
   producto_id: string | null;
@@ -200,6 +218,7 @@ export type ItemParaConsolidarEntrega = Pick<
 
 type PedidoDetalleFila = PedidoListadoFila & {
   cliente_id: string | null;
+  fecha_actualizacion?: string;
   telefono_cliente_snapshot: string | null;
   email_cliente_snapshot: string | null;
   direccion_snapshot: string | null;
@@ -244,7 +263,7 @@ function esEstadoIncluidoEnEntrega(estado: EstadoPedidoAdmin) {
 }
 
 export function consolidarItemsEntrega(items: readonly ItemParaConsolidarEntrega[]): ResumenProductoEntrega[] {
-  const resumen = new Map<string, ResumenProductoEntrega>();
+  const resumen = new Map<string, Omit<ResumenProductoEntrega, "cantidadTotal"> & { milesimas: bigint }>();
 
   for (const item of items) {
     const claveProducto = item.producto_id ?? `snapshot-producto:${item.nombre_producto_snapshot}`;
@@ -255,13 +274,15 @@ export function consolidarItemsEntrega(items: readonly ItemParaConsolidarEntrega
       producto: item.nombre_producto_snapshot,
       presentacion: item.nombre_presentacion_snapshot,
       unidad: item.unidad_snapshot,
-      cantidadTotal: 0,
+      milesimas: BigInt(0),
     };
-    existente.cantidadTotal += Number(item.cantidad);
+    existente.milesimas += BigInt(Math.round(Number(item.cantidad) * 1000));
     resumen.set(clave, existente);
   }
 
-  return [...resumen.values()].sort((a, b) =>
+  return [...resumen.values()].map(({ milesimas, ...producto }) => ({
+    ...producto, cantidadTotal: Number(milesimas) / 1000,
+  })).sort((a, b) =>
     a.producto.localeCompare(b.producto, "es-CL") || (a.presentacion ?? "").localeCompare(b.presentacion ?? "", "es-CL"),
   );
 }
@@ -343,8 +364,20 @@ export async function obtenerPedidosAdmin(soloRecibidos: boolean) {
   });
   if (error) throw error;
   const filas = (data ?? []) as PedidoListadoFila[];
-  const ubicaciones = await obtenerUbicacionesSnapshot(supabase, filas.map((fila) => fila.id));
-  return filas.map((fila) => mapPedidoListado({ ...fila, nombre_ubicacion_snapshot: ubicaciones.get(fila.id) }));
+  const ids = filas.map((fila) => fila.id);
+  const [ubicaciones, { data: grupos }] = await Promise.all([
+    obtenerUbicacionesSnapshot(supabase, ids),
+    leerPorIds(ids, (lote, desde, hasta) => supabase.from("pedido_promociones")
+      .select("id,pedido_id").in("pedido_id", lote).order("id").range(desde, hasta)),
+  ]);
+  const gruposPorPedido = new Map<string, number>();
+  for (const grupo of grupos) {
+    gruposPorPedido.set(grupo.pedido_id, (gruposPorPedido.get(grupo.pedido_id) ?? 0) + 1);
+  }
+  return filas.map((fila) => ({
+    ...mapPedidoListado({ ...fila, nombre_ubicacion_snapshot: ubicaciones.get(fila.id) }),
+    cantidadPromociones: gruposPorPedido.get(fila.id) ?? 0,
+  }));
 }
 
 export const obtenerCantidadPedidosRecibidos = cache(async () => {
@@ -421,7 +454,7 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
   if (idsPedidos.length > 0) {
     const { data: items, error: errorItems } = await leerPorIds(idsPedidos, (lote, desde, hasta) => supabase
       .from("items_pedido")
-      .select("id,pedido_id,producto_id,presentacion_producto_id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,modo_cantidad_snapshot,total_linea,precio_final_unitario_snapshot,total_final_administrativo")
+      .select("id,pedido_id,producto_id,presentacion_producto_id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,modo_cantidad_snapshot,total_linea:total_linea::text,precio_final_unitario_snapshot,total_final_administrativo,pedido_promocion_id,promocion_version_id")
       .in("pedido_id", lote)
       .order("fecha_creacion", { ascending: true })
       .order("id", { ascending: true }).range(desde, hasta));
@@ -440,6 +473,8 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
       }
     }
 
+    const pedidosPromocionales = [...new Set(filasItems.filter(item => item.pedido_promocion_id !== null).map(item => item.pedido_id))];
+    const gruposPorPedido = await obtenerPromocionesHistoricasPorPedido(supabase, pedidosPromocionales);
     const itemsPorPedido = new Map<string, ItemPreparacionPedidoAdmin[]>();
     for (const item of filasItems) {
       const preparacion = preparacionPorItem.get(item.id);
@@ -463,16 +498,27 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
         motivoFaltante: preparacion?.motivo_faltante ?? null,
         tieneFaltante: cantidadPreparada !== null && cantidadPreparada < Number(item.cantidad),
       };
+      if (item.pedido_promocion_id !== null) {
+        if (!item.promocion_version_id) throw new Error("Falta la versión histórica del componente promocional.");
+        itemPreparacion.referencia = {
+          grupoId: item.pedido_promocion_id,
+          versionId: item.promocion_version_id,
+          totalAsignado: String(item.total_linea),
+        };
+      }
       const itemsPedido = itemsPorPedido.get(item.pedido_id) ?? [];
       itemsPedido.push(itemPreparacion);
       itemsPorPedido.set(item.pedido_id, itemsPedido);
 
     }
 
+    // Necesidades y compras usan las mismas líneas físicas, incluidas las promocionales.
     resumenProductos = consolidarItemsEntrega(filasItems);
 
     for (const pedido of pedidos) {
       pedido.items = itemsPorPedido.get(pedido.id) ?? [];
+      const grupos = gruposPorPedido.get(pedido.id);
+      if (pedido.items.some(item => item.referencia)) pedido.productosPreparacion = agruparProductosPedido(pedido.items, grupos ?? []);
     }
   }
 
@@ -486,30 +532,102 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
   };
 }
 
-export async function obtenerPedidoAdmin(id: string): Promise<PedidoAdminDetalle | null> {
+export async function pedidoTienePromociones(
+  supabase: Awaited<ReturnType<typeof crearClienteSupabaseServidor>>,
+  pedidoId: string,
+) {
+  const { data, error } = await supabase.from("pedido_promociones")
+    .select("id").eq("pedido_id", pedidoId).limit(1);
+  if (error || !data) throw new Error("No fue posible verificar las promociones del pedido.");
+  return data.length > 0;
+}
+
+async function obtenerPromocionesHistoricasPorPedido(
+  supabase: Awaited<ReturnType<typeof crearClienteSupabaseServidor>>,
+  pedidos: string[],
+) {
+  const { data: grupos } = await leerPorIds(pedidos, (lote, desde, hasta) => supabase.from("pedido_promociones")
+    .select("id,pedido_id,promocion_version_id,unidades,original:total_original_clp::text,pactado:total_promocional_clp::text")
+    .in("pedido_id", lote).order("creada_en").order("id").range(desde, hasta));
+  const versionIds = [...new Set<string>(grupos.map((grupo) => grupo.promocion_version_id))];
+  const { data: versiones } = await leerPorIds(versionIds, (lote, desde, hasta) => supabase.from("promocion_versiones")
+    .select("id,nombre,numero").in("id", lote).order("id").range(desde, hasta));
+  const porId = new Map(versiones.map((version) => [version.id, version]));
+
+  const porPedido = new Map<string, Omit<PromocionHistoricaPedido, "componentes">[]>();
+  for (const grupo of grupos) {
+    const version = porId.get(grupo.promocion_version_id);
+    if (!version) throw new Error("No fue posible recuperar la versión histórica de la promoción.");
+    const unidades = Number(grupo.unidades);
+    const subtotal = BigInt(grupo.pactado);
+    const promociones = porPedido.get(grupo.pedido_id) ?? [];
+    promociones.push({
+      id: grupo.id, versionId: version.id, numeroVersion: version.numero, nombre: version.nombre,
+      unidades, subtotal, precioPack: subtotal / BigInt(unidades), ahorro: BigInt(grupo.original) - subtotal,
+    });
+    porPedido.set(grupo.pedido_id, promociones);
+  }
+  return porPedido;
+}
+
+export async function obtenerPedidoAdmin(id: string, incluirPromociones = false): Promise<PedidoAdminDetalle | null> {
   const supabase = await crearClienteSupabaseServidor();
+  const columnasPedido = "id,numero_pedido,nombre_cliente_snapshot,estado,total,fecha_creacion,venta_reconocida_en,fecha_entrega,preparacion_estado,subtotal_final,total_final,cliente_id,canal_origen,telefono_cliente_snapshot,email_cliente_snapshot,direccion_snapshot,comuna_snapshot,region_snapshot,referencia_direccion_snapshot,destinatario_entrega_snapshot,telefono_contacto_entrega_snapshot,zona_entrega_snapshot,latitud_entrega_snapshot,longitud_entrega_snapshot,subtotal,costo_entrega,descuento,metodos_pago_previstos,observacion_general";
   const { data, error } = await supabase
     .from("pedidos")
-    .select("id,numero_pedido,nombre_cliente_snapshot,estado,total,fecha_creacion,venta_reconocida_en,fecha_entrega,preparacion_estado,subtotal_final,total_final,cliente_id,canal_origen,telefono_cliente_snapshot,email_cliente_snapshot,direccion_snapshot,comuna_snapshot,region_snapshot,referencia_direccion_snapshot,destinatario_entrega_snapshot,telefono_contacto_entrega_snapshot,zona_entrega_snapshot,latitud_entrega_snapshot,longitud_entrega_snapshot,subtotal,costo_entrega,descuento,metodos_pago_previstos,observacion_general")
+    .select(incluirPromociones ? `${columnasPedido},fecha_actualizacion` : columnasPedido)
     .eq("id", id)
     .maybeSingle();
 
   if (error) throw error;
   if (!data) return null;
 
-  const { data: items, error: errorItems } = await leerCompleto((desde, hasta) => supabase.from("items_pedido")
-    .select("id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,precio_final_unitario_snapshot,total_linea,productos(ruta_imagen)")
-    .eq("pedido_id", id).order("id").range(desde, hasta));
-  if (errorItems) throw errorItems;
+  const columnas = "id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,precio_final_unitario_snapshot,total_linea,productos(ruta_imagen)";
+  const referencias = "producto_id,presentacion_producto_id,pedido_promocion_id,promocion_version_id,promocion_componente_id,promocion_total_original_clp:promocion_total_original_clp::text,modo_cantidad_snapshot";
+  const [{ data: items }, grupos] = await Promise.all([
+    leerCompleto((desde, hasta) => supabase.from("items_pedido")
+      .select(incluirPromociones ? `${columnas},${referencias}` : columnas)
+      .eq("pedido_id", id).order("id").range(desde, hasta)),
+    incluirPromociones ? obtenerPromocionesHistoricasPorPedido(supabase, [id]).then(porPedido => porPedido.get(id) ?? []) : [],
+  ]);
   const fila = { ...data, items_pedido: items } as unknown as PedidoDetalleFila;
   const [ubicaciones, historialPrecios] = await Promise.all([
     obtenerUbicacionesSnapshot(supabase, [fila.id]),
     obtenerHistorialPreciosAdministrativos(supabase, (fila.items_pedido ?? []).map((item) => item.id)),
   ]);
+  const itemsDetalle = fila.items_pedido.map((item) => {
+    let referencia: ReferenciaComponentePedido | null = null;
+    if (item.pedido_promocion_id) {
+      if (!item.promocion_version_id || !item.promocion_componente_id || item.promocion_total_original_clp == null) {
+        throw new Error("La línea promocional tiene referencias históricas incompletas.");
+      }
+      referencia = {
+        grupoId: item.pedido_promocion_id,
+        versionId: item.promocion_version_id,
+        componenteId: item.promocion_componente_id,
+        productoId: item.producto_id ?? null,
+        presentacionId: item.presentacion_producto_id ?? null,
+        modoCantidad: item.modo_cantidad_snapshot ?? null,
+        totalOriginal: BigInt(item.promocion_total_original_clp),
+      };
+    }
+    return {
+      id: item.id,
+      nombreProductoSnapshot: item.nombre_producto_snapshot,
+      nombrePresentacionSnapshot: item.nombre_presentacion_snapshot,
+      unidadSnapshot: item.unidad_snapshot,
+      rutaImagen: item.productos?.ruta_imagen ?? null,
+      cantidad: Number(item.cantidad),
+      precioFinalUnitarioSnapshot: Number(item.precio_final_unitario_snapshot),
+      totalLinea: Number(item.total_linea),
+      referencia,
+    };
+  });
   return {
     ...mapPedidoListado(fila),
     nombreUbicacionSnapshot: ubicaciones.get(fila.id) ?? null,
     clienteId: fila.cliente_id,
+    versionAceptacion: fila.fecha_actualizacion ?? null,
     historialPrecios,
     telefonoClienteSnapshot: fila.telefono_cliente_snapshot,
     emailClienteSnapshot: fila.email_cliente_snapshot,
@@ -527,16 +645,8 @@ export async function obtenerPedidoAdmin(id: string): Promise<PedidoAdminDetalle
     descuento: Number(fila.descuento),
     metodosPagoPrevistos: fila.metodos_pago_previstos as MetodoPagoPrevisto[] | null,
     observacionGeneral: fila.observacion_general,
-    items: (fila.items_pedido ?? []).map((item) => ({
-      id: item.id,
-      nombreProductoSnapshot: item.nombre_producto_snapshot,
-      nombrePresentacionSnapshot: item.nombre_presentacion_snapshot,
-      unidadSnapshot: item.unidad_snapshot,
-      rutaImagen: item.productos?.ruta_imagen ?? null,
-      cantidad: Number(item.cantidad),
-      precioFinalUnitarioSnapshot: Number(item.precio_final_unitario_snapshot),
-      totalLinea: Number(item.total_linea),
-    })),
+    items: itemsDetalle,
+    productosComerciales: agruparProductosPedido(itemsDetalle, grupos),
   };
 }
 

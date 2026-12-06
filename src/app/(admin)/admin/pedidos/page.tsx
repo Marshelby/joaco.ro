@@ -1,3 +1,4 @@
+import { leerContextoEntrega } from "@/lib/admin/entrega-contexto";
 import { OrderDeliveryDateGroups } from "@/components/admin/order-delivery-date-groups";
 import { OrderDeliveryImage } from "@/components/admin/order-delivery-image";
 import { fechaEntregaDefinitiva } from "@/lib/admin/guia-entrega";
@@ -62,7 +63,12 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
   const soloRecibidos = vista === "recibidos";
   const todosPedidos = await obtenerPedidosAdmin(soloRecibidos);
   const pedidos = vista === "entregados" ? todosPedidos.filter(p => p.estado === "entregado") : todosPedidos;
-  const resultados = await obtenerResultadosEntrega(pedidos.filter(p => p.estado === "entregado").map(p => p.id));
+  const [resultados, fallos] = await Promise.all([
+    obtenerResultadosEntrega(pedidos.filter(p => p.estado === "entregado").map(p => p.id)),
+    Promise.all(pedidos.filter(p => p.estado === "entrega_fallida" && p.fechaEntrega).map(async p =>
+      [p.id, await leerContextoEntrega(p.id, p.fechaEntrega, p.estado)] as const)),
+  ]);
+  const contextoPorPedido = new Map(fallos);
 
   return (
     <div className="@container space-y-3">
@@ -76,7 +82,9 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
               {grupo.map((pedido) => {
                 const verPedido = <ActionLink href={ROUTES.adminOrder(pedido.id)} scroll={false} prefetch={false} variant="quiet" aria-label={`Ver pedido ${pedido.numeroPedido}`}>Ver pedido</ActionLink>;
                 if (esResultadoEntrega(pedido.estado)) {
-                  const datos = presentarResultadoEntrega(pedido.estado, pedido.total, resultados[pedido.id]);
+                  const contexto = contextoPorPedido.get(pedido.id);
+                  const intento = contexto?.intento;
+                  const datos = presentarResultadoEntrega(pedido.estado, pedido.total, resultados[pedido.id], [], contexto);
                   return <li key={pedido.id}>
                     <DeliveryResult tipo={datos.tipo} cliente={pedido.nombreClienteSnapshot} numero={pedido.numeroPedido} importe={importeResultado(datos)}
                       compact={{
@@ -88,7 +96,9 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                           {fechaEntregaDefinitiva(pedido) && <OrderDeliveryImage pedidoId={pedido.id} />}
                         </>,
                       }}>
-                      <DeliveryResultDetails datos={datos}>
+                      <DeliveryResultDetails datos={datos} contexto={contexto} fallo={intento ? {
+                        motivo: intento.motivo, observaciones: intento.observaciones, fecha: intento.instante, actor: null,
+                      } : null}>
                         {datos.resultado?.total_cobrado != null && <p>Total cobrado en la entrega · <strong>{formatCLP(datos.resultado.total_cobrado)}</strong></p>}
                       </DeliveryResultDetails>
                     </DeliveryResult>

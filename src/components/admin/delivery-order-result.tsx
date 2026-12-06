@@ -22,7 +22,10 @@ export function DeliveryOrderResultDetails({ pedido, datos, contabilidad, vistaR
   const fallo = datos.tipo === "fallida" ? pedido.falloEntrega : null;
   const sinStock = datos.tipo === "fallida" ? pedido.historialPreparacion.find(h => h.valores_nuevos.origen === "sin_stock_pre_despacho") : undefined;
   const cobrado = pedido.resultadoEntrega?.total_cobrado ?? null;
-  return <DeliveryResultDetails vistaRuta={vistaRuta} datos={datos} contexto={pedido.contextoEntrega} fallo={fallo ?? (sinStock ? {
+  return <DeliveryResultDetails vistaRuta={vistaRuta} datos={datos} contexto={pedido.contextoEntrega}
+    promociones={pedido.productosPreparacion?.promociones}
+    cantidadesPreparadas={pedido.productosPreparacion && new Map(pedido.items.map(item => [item.id, item.cantidadPreparada]))}
+    fallo={fallo ?? (sinStock ? {
     motivo: sinStock.motivo, observaciones: null, fecha: sinStock.fecha, actor: sinStock.actorNombre ?? null,
   } : null)}>
     {pedido.nombreUbicacionSnapshot && <p className="text-xs text-muted-foreground">{pedido.nombreUbicacionSnapshot}</p>}

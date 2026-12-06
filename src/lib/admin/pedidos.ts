@@ -56,7 +56,7 @@ export type ItemPreparacionPedidoAdmin = {
   precioUnitarioHistorico?: number;
   totalFinalAdministrativo?: number | null;
   importeCalculado?: string | null;
-  referencia?: { grupoId: string; versionId: string; totalAsignado: string };
+  referencia?: ReferenciaComponentePedido & { totalAsignado: string };
   importeOperativo: number | null;
   cantidadFaltante: number;
   motivoFaltante: string | null;
@@ -98,7 +98,7 @@ export type DetalleEntregaAdmin = {
   resumenProductos: readonly ResumenProductoEntrega[];
   total: number;
   cantidadClientes: number;
-  resumenFaltantes: readonly ItemPreparacionPedidoAdmin[];
+  resumenFaltantes: readonly ResumenProductoEntrega[];
 };
 
 export type PedidoAdminDetalle = PedidoAdminListado & {
@@ -189,6 +189,8 @@ type PedidoEntregaFila = PedidoListadoFila & {
 type ItemPedidoEntregaFila = {
   pedido_promocion_id: string | null;
   promocion_version_id: string | null;
+  promocion_componente_id: string | null;
+  promocion_total_original_clp: string | null;
   id: string;
   pedido_id: string;
   producto_id: string | null;
@@ -207,7 +209,7 @@ type PreparacionItemFila = {
   confirmado_explicito: boolean;
   importe_linea_operativo: number | string | null;
   item_pedido_id: string;
-  cantidad_preparada: number | string;
+  cantidad_preparada: number | string | null;
   motivo_faltante: string | null;
 };
 
@@ -425,7 +427,7 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
       const { data: meta, error: errorMeta } = await supabase.rpc("leer_preparacion_explicita", { p_pedido_id: pedido.id });
       if (errorMeta) throw errorMeta;
       for (const [id, importe] of Object.entries(meta.importes ?? {})) importesCalculados.set(id, importe === null ? null : String(importe));
-      pedido.contextoEntrega = await leerContextoEntrega(pedido.id);
+      pedido.contextoEntrega = await leerContextoEntrega(pedido.id, fecha, pedido.estado);
       pedido.versionPreparacion = Number(meta.version);
       pedido.historialPreparacion = meta.historial as RevisionPreparacion[];
       pedido.importeOperativoPreparacion = meta.importe_operativo === null ? null : Number(meta.importe_operativo);
@@ -451,27 +453,16 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
   const idsPedidos = pedidos.map((pedido) => pedido.id);
 
   let resumenProductos: readonly ResumenProductoEntrega[] = [];
+  let resumenFaltantes: readonly ResumenProductoEntrega[] = [];
   if (idsPedidos.length > 0) {
-    const { data: items, error: errorItems } = await leerPorIds(idsPedidos, (lote, desde, hasta) => supabase
+    const { data: filasItems } = await leerPorIds(idsPedidos, (lote, desde, hasta) => supabase
       .from("items_pedido")
-      .select("id,pedido_id,producto_id,presentacion_producto_id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,modo_cantidad_snapshot,total_linea:total_linea::text,precio_final_unitario_snapshot,total_final_administrativo,pedido_promocion_id,promocion_version_id")
+      .select("id,pedido_id,producto_id,presentacion_producto_id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,modo_cantidad_snapshot,total_linea:total_linea::text,precio_final_unitario_snapshot,total_final_administrativo,pedido_promocion_id,promocion_version_id,promocion_componente_id,promocion_total_original_clp:promocion_total_original_clp::text")
       .in("pedido_id", lote)
       .order("fecha_creacion", { ascending: true })
-      .order("id", { ascending: true }).range(desde, hasta));
-    if (errorItems) throw errorItems;
-
-    const filasItems = (items ?? []) as ItemPedidoEntregaFila[];
-    const preparacionPorItem = new Map<string, PreparacionItemFila>();
-    if (filasItems.length > 0) {
-      const { data: preparaciones, error: errorPreparaciones } = await leerPorIds(filasItems.map((item) => item.id), (lote, desde, hasta) => supabase
-        .from("preparacion_items_pedido")
-        .select("item_pedido_id,cantidad_preparada,motivo_faltante,confirmado_explicito,importe_linea_operativo")
-        .in("item_pedido_id", lote).order("item_pedido_id").range(desde, hasta));
-      if (errorPreparaciones) throw errorPreparaciones;
-      for (const preparacion of (preparaciones ?? []) as PreparacionItemFila[]) {
-        preparacionPorItem.set(preparacion.item_pedido_id, preparacion);
-      }
-    }
+      .order("id", { ascending: true }).range(desde, hasta)
+      .overrideTypes<ItemPedidoEntregaFila[], { merge: false }>());
+    const preparacionPorItem = await obtenerPreparacionItems(supabase, filasItems.map(item => item.id));
 
     const pedidosPromocionales = [...new Set(filasItems.filter(item => item.pedido_promocion_id !== null).map(item => item.pedido_id))];
     const gruposPorPedido = await obtenerPromocionesHistoricasPorPedido(supabase, pedidosPromocionales);
@@ -498,14 +489,8 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
         motivoFaltante: preparacion?.motivo_faltante ?? null,
         tieneFaltante: cantidadPreparada !== null && cantidadPreparada < Number(item.cantidad),
       };
-      if (item.pedido_promocion_id !== null) {
-        if (!item.promocion_version_id) throw new Error("Falta la versión histórica del componente promocional.");
-        itemPreparacion.referencia = {
-          grupoId: item.pedido_promocion_id,
-          versionId: item.promocion_version_id,
-          totalAsignado: String(item.total_linea),
-        };
-      }
+      const referencia = referenciaHistoricaComponente(item);
+      if (referencia) itemPreparacion.referencia = { ...referencia, totalAsignado: String(item.total_linea) };
       const itemsPedido = itemsPorPedido.get(item.pedido_id) ?? [];
       itemsPedido.push(itemPreparacion);
       itemsPorPedido.set(item.pedido_id, itemsPedido);
@@ -520,6 +505,13 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
       const grupos = gruposPorPedido.get(pedido.id);
       if (pedido.items.some(item => item.referencia)) pedido.productosPreparacion = agruparProductosPedido(pedido.items, grupos ?? []);
     }
+    const faltantesPorItem = new Map(pedidos.flatMap(pedido => pedido.preparacionEstado === "incompleta"
+      ? pedido.items.filter(item => item.tieneFaltante).map(item => [item.id, item.cantidadFaltante] as const)
+      : []));
+    resumenFaltantes = consolidarItemsEntrega(filasItems.flatMap(item => {
+      const cantidad = faltantesPorItem.get(item.id);
+      return cantidad === undefined ? [] : [{ ...item, cantidad }];
+    }));
   }
 
   return {
@@ -528,7 +520,37 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
     resumenProductos,
     total: pedidos.reduce((acumulado, pedido) => acumulado + (pedido.totalFinal ?? pedido.total), 0),
     cantidadClientes: new Set(filas.flatMap((pedido) => pedido.cliente_id ? [pedido.cliente_id] : [])).size,
-    resumenFaltantes: pedidos.flatMap((pedido) => pedido.preparacionEstado === "incompleta" ? pedido.items.filter((item) => item.tieneFaltante) : []),
+    resumenFaltantes,
+  };
+}
+
+export async function obtenerPreparacionItems(
+  supabase: Awaited<ReturnType<typeof crearClienteSupabaseServidor>>,
+  ids: string[],
+) {
+  const { data } = await leerPorIds(ids, (lote, desde, hasta) => supabase.from("preparacion_items_pedido")
+    .select("item_pedido_id,cantidad_preparada,motivo_faltante,confirmado_explicito,importe_linea_operativo")
+    .in("item_pedido_id", lote).order("item_pedido_id").range(desde, hasta)
+    .overrideTypes<PreparacionItemFila[], { merge: false }>());
+  return new Map(data.map(item => [item.item_pedido_id, item]));
+}
+
+export function referenciaHistoricaComponente(item: Pick<ItemPedidoFila,
+  "pedido_promocion_id" | "promocion_version_id" | "promocion_componente_id" |
+  "producto_id" | "presentacion_producto_id" | "modo_cantidad_snapshot" | "promocion_total_original_clp"
+>): ReferenciaComponentePedido | null {
+  if (!item.pedido_promocion_id) return null;
+  if (!item.promocion_version_id || !item.promocion_componente_id || item.promocion_total_original_clp == null) {
+    throw new Error("La línea promocional tiene referencias históricas incompletas.");
+  }
+  return {
+    grupoId: item.pedido_promocion_id,
+    versionId: item.promocion_version_id,
+    componenteId: item.promocion_componente_id,
+    productoId: item.producto_id ?? null,
+    presentacionId: item.presentacion_producto_id ?? null,
+    modoCantidad: item.modo_cantidad_snapshot ?? null,
+    totalOriginal: BigInt(item.promocion_total_original_clp),
   };
 }
 
@@ -542,7 +564,7 @@ export async function pedidoTienePromociones(
   return data.length > 0;
 }
 
-async function obtenerPromocionesHistoricasPorPedido(
+export async function obtenerPromocionesHistoricasPorPedido(
   supabase: Awaited<ReturnType<typeof crearClienteSupabaseServidor>>,
   pedidos: string[],
 ) {
@@ -598,21 +620,7 @@ export async function obtenerPedidoAdmin(id: string, incluirPromociones = false)
     obtenerHistorialPreciosAdministrativos(supabase, (fila.items_pedido ?? []).map((item) => item.id)),
   ]);
   const itemsDetalle = fila.items_pedido.map((item) => {
-    let referencia: ReferenciaComponentePedido | null = null;
-    if (item.pedido_promocion_id) {
-      if (!item.promocion_version_id || !item.promocion_componente_id || item.promocion_total_original_clp == null) {
-        throw new Error("La línea promocional tiene referencias históricas incompletas.");
-      }
-      referencia = {
-        grupoId: item.pedido_promocion_id,
-        versionId: item.promocion_version_id,
-        componenteId: item.promocion_componente_id,
-        productoId: item.producto_id ?? null,
-        presentacionId: item.presentacion_producto_id ?? null,
-        modoCantidad: item.modo_cantidad_snapshot ?? null,
-        totalOriginal: BigInt(item.promocion_total_original_clp),
-      };
-    }
+    const referencia = referenciaHistoricaComponente(item);
     return {
       id: item.id,
       nombreProductoSnapshot: item.nombre_producto_snapshot,

@@ -2,8 +2,9 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import { Minus, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { OrderPromotionLines, type GrupoPromocionEntrega, type ReferenciaPromocionEntrega } from "@/components/admin/order-promotion-lines";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { ItemPreparacionPedidoAdmin } from "@/lib/admin/pedidos";
 import { KG_QUANTITY_INPUT_STEP, KG_QUANTITY_STEP, roundQuantity } from "@/lib/cart-quantity";
@@ -18,7 +19,7 @@ import { confirmarEntregaDiferencias } from "./diferencias-actions";
 import { solicitudValida, cobroValido } from "./entrega-validacion";
 import { valorarVistaEntrega, balanceVistaEntrega, type DatosVistaEntrega } from "./entrega-preview";
 
-export type ItemVistaEntrega = Pick<ItemPreparacionPedidoAdmin, "id" | "nombreProducto" | "nombrePresentacion" | "unidad" | "cantidad" | "modoCantidadSnapshot" | "cantidadPreparada" | "importeOriginal" | "importeOperativo">;
+export type ItemVistaEntrega = Pick<ItemPreparacionPedidoAdmin, "id" | "nombreProducto" | "nombrePresentacion" | "unidad" | "cantidad" | "modoCantidadSnapshot" | "cantidadPreparada" | "importeOriginal" | "importeOperativo"> & { referencia?: ReferenciaPromocionEntrega | null };
 
 type Props = {
   habilitada: boolean;
@@ -28,6 +29,7 @@ type Props = {
   numero: string;
   cliente: string;
   items: readonly ItemVistaEntrega[];
+  promociones?: readonly GrupoPromocionEntrega[];
   acciones?: { cargar: typeof cargarVistaEntrega; confirmar: typeof confirmarEntregaTodoCorrecto; diferencias: typeof confirmarEntregaDiferencias; recuperar: typeof recuperarEntrega };
   totalReferencia: number;
 };
@@ -66,7 +68,7 @@ export function EntregaVisualDialog(props: Props) {
   </Dialog.Root>;
 }
 
-function ContenidoEntrega({ habilitada, pedidoId, versionEsperada, numero, cliente, items, totalReferencia: referenciaOriginal, acciones, onConfirmada }: Props & { onConfirmada: (mensaje: string) => void }) {
+function ContenidoEntrega({ habilitada, pedidoId, versionEsperada, numero, cliente, items, promociones, totalReferencia: referenciaOriginal, acciones, onConfirmada }: Props & { onConfirmada: (mensaje: string) => void }) {
   const id = useId();
   const bloqueo = useRef(false);
   const intento = useRef<SolicitudConCobro | null>(null);
@@ -194,7 +196,8 @@ function ContenidoEntrega({ habilitada, pedidoId, versionEsperada, numero, clien
   }
   function cantidadValida(item: ItemVistaEntrega) {
     const texto = cantidades[item.id] ?? "";
-    return /^\d+(\.\d{1,3})?$/.test(texto) && Number(texto) < 1e9 && (fraccionable(item) || Number.isInteger(Number(texto)));
+    return /^\d+(\.\d{1,3})?$/.test(texto) && Number(texto) < 1e9 && (fraccionable(item) || Number.isInteger(Number(texto)))
+      && (!item.referencia || Number(texto) <= (item.cantidadPreparada ?? 0));
   }
   function editarCantidad(itemId: string, valor: string) {
     setResumen(null);
@@ -216,7 +219,15 @@ function ContenidoEntrega({ habilitada, pedidoId, versionEsperada, numero, clien
     setConfirmarDeuda(false);
   }
 
-  const productosPreparados = <ul className="space-y-2">{items.map((item) => {
+  function mostrarLineas<Item extends { referencia?: ReferenciaPromocionEntrega | null }>(
+    lineas: readonly Item[], renderLinea: (item: Item) => ReactNode, titulo: string,
+  ) {
+    return promociones
+      ? <OrderPromotionLines items={lineas} grupos={promociones} renderLinea={renderLinea} titulo={titulo} abierto />
+      : <ul className="space-y-2">{lineas.map(renderLinea)}</ul>;
+  }
+
+  const productosPreparados = mostrarLineas(items, item => {
     const formato = (valor: number) => formatearCantidadPreparacionEntrega(valor, item.nombrePresentacion, item.unidad, item.modoCantidadSnapshot);
     const enKg = fraccionable(item);
     const cantidad = Number(cantidades[item.id] ?? "");
@@ -224,36 +235,42 @@ function ContenidoEntrega({ habilitada, pedidoId, versionEsperada, numero, clien
     const siguiente = roundQuantity(cantidad + KG_QUANTITY_STEP);
     return <li key={item.id} className="rounded-xl border border-border p-3">
       <p className="break-words text-sm font-semibold">{item.nombreProducto}{item.nombrePresentacion ? ` · ${item.nombrePresentacion}` : ""}</p>
-      <p className="mt-1 text-xs text-muted-foreground">Preparado: {item.cantidadPreparada === null ? "Sin registrar" : formato(item.cantidadPreparada)} · Solicitado: {formato(item.cantidad)}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{promociones ? "Enviado" : "Preparado"}: {item.cantidadPreparada === null ? "Sin registrar" : formato(item.cantidadPreparada)} · Solicitado: {formato(item.cantidad)}</p>
       <p className="mt-1 text-xs text-muted-foreground">Importe provisional de preparación: {formatCLP(item.importeOperativo ?? item.importeOriginal)}{item.importeOperativo === null ? " (referencia original)" : ""}</p>
       {paso === 1 && diferencias ? <div className="mt-3">
         <label className="block text-sm" htmlFor={`${id}-${item.id}`}>Cantidad realmente entregada ({enKg ? "kg" : "unidades o presentaciones"})</label>
         <div className="flex items-center gap-2">
           {enKg ? <Button type="button" variant="outline" size="icon" aria-label={`Restar 0,1 kg de ${item.nombreProducto}`}
             disabled={cargando || enviado || !cantidadValida(item) || cantidad === 0} onClick={() => editarCantidad(item.id, String(anterior))}><Minus aria-hidden="true" /></Button> : null}
-          <input id={`${id}-${item.id}`} type="number" inputMode={enKg ? "decimal" : "numeric"} min="0" max={999999999.999}
+          <input id={`${id}-${item.id}`} type="number" inputMode={enKg ? "decimal" : "numeric"} min="0" max={item.referencia ? item.cantidadPreparada ?? 0 : 999999999.999}
             step={enKg ? KG_QUANTITY_INPUT_STEP : 1} disabled={cargando || enviado}
             className={enKg ? `${campo} min-w-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none` : campo}
             value={cantidades[item.id]} onChange={(event) => editarCantidad(item.id, event.target.value)} aria-invalid={!cantidadValida(item)} />
           {enKg ? <Button type="button" variant="outline" size="icon" aria-label={`Sumar 0,1 kg de ${item.nombreProducto}`}
-            disabled={cargando || enviado || !cantidadValida(item) || siguiente >= 1e9} onClick={() => editarCantidad(item.id, String(siguiente))}><Plus aria-hidden="true" /></Button> : null}
+            disabled={cargando || enviado || !cantidadValida(item) || siguiente >= 1e9 || (!!item.referencia && siguiente > (item.cantidadPreparada ?? 0))} onClick={() => editarCantidad(item.id, String(siguiente))}><Plus aria-hidden="true" /></Button> : null}
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">{enKg ? "Hasta tres decimales." : "Cantidades enteras."} Se permite cero y superar lo preparado.</p>
+        <p className="mt-1 text-xs text-muted-foreground">{enKg ? "Hasta tres decimales." : "Cantidades enteras."} {item.referencia ? "Entre cero y lo enviado." : "Se permite cero y superar lo preparado."}</p>
       </div> : <p className="mt-2 text-sm font-medium">Entregado: {formato(diferencias ? Number(cantidades[item.id]) : item.cantidadPreparada ?? 0)}</p>}
     </li>;
-  })}</ul>;
+  }, "Productos del pedido");
 
   const productos = resumen && !(diferencias && paso === 1) ? <section className="space-y-3">
     <h3 className="text-sm font-semibold">Resumen para la entrega definitiva</h3>
-    <ul className="space-y-2">{resumen.productos.map((item) => <li key={item.id} className="rounded-xl border border-border p-3 text-sm">
-      <p className="font-semibold">{item.nombre}{item.presentacion ? ` · ${item.presentacion}` : ""}</p>
-      {diferencias ? (() => {
-        const original = items.find(i => i.id === item.id);
-        const formato = (cantidad: number) => formatearCantidadPreparacionEntrega(cantidad, item.presentacion, item.unidad, original?.modoCantidadSnapshot ?? null);
-        return <p>Solicitado: {formato(original?.cantidad ?? 0)} · Preparado: {formato(original?.cantidadPreparada ?? 0)} · Entregado: {formato(item.cantidad)}</p>;
-      })() : <p>Preparado / a entregar: {formatearCantidadPreparacionEntrega(item.cantidad, item.presentacion, item.unidad, items.find((original) => original.id === item.id)?.modoCantidadSnapshot ?? null)}</p>}
-      <p>Importe para confirmar: {formatCLP(item.importe)}</p>
-    </li>)}</ul>
+    {mostrarLineas(resumen.productos.map(item => {
+      const original = items.find(linea => linea.id === item.id);
+      return { ...item, original, referencia: original?.referencia };
+    }), item => {
+      const formato = (cantidad: number) => formatearCantidadPreparacionEntrega(
+        cantidad, item.presentacion, item.unidad, item.original?.modoCantidadSnapshot ?? null,
+      );
+      return <li key={item.id} className="rounded-lg border border-border p-2.5 text-sm">
+        <p className="font-semibold">{item.nombre}{item.presentacion ? ` · ${item.presentacion}` : ""}</p>
+        {promociones || diferencias ? <p className="text-xs text-muted-foreground">
+          Solicitado: {formato(item.original?.cantidad ?? 0)} · {promociones ? "Enviado" : "Preparado"}: {formato(item.original?.cantidadPreparada ?? 0)} · A confirmar: {formato(item.cantidad)}
+        </p> : <p>Preparado / a entregar: {formato(item.cantidad)}</p>}
+        <p>Importe para confirmar: {formatCLP(item.importe)}</p>
+      </li>;
+    }, "Productos e importes")}
     <div className="space-y-1 text-sm"><p>Subtotal: {formatCLP(resumen.subtotal)}</p><p>Entrega: {formatCLP(resumen.costoEntrega)}</p><p>Descuento: {formatCLP(resumen.descuento)}</p><p className="font-semibold">Total para confirmar: {formatCLP(resumen.total)}</p></div>
     <p className="text-xs text-muted-foreground">Incluye productos con cantidad cero. Estos importes serán definitivos solo al confirmar la entrega; todavía no se ha registrado una venta.</p>
   </section> : productosPreparados;
@@ -275,7 +292,7 @@ function ContenidoEntrega({ habilitada, pedidoId, versionEsperada, numero, clien
       <div className="space-y-4">
         {paso === 1 ? <>
           <fieldset className="space-y-2"><legend className="mb-2 font-semibold">¿Cómo fue la entrega?</legend>{([
-            ["correcto", "Todo correcto", "El cliente recibió exactamente los productos y cantidades preparados."],
+            ["correcto", "Todo correcto", promociones ? "El cliente recibió exactamente los productos y cantidades enviados." : "El cliente recibió exactamente los productos y cantidades preparados."],
             ["diferencias", "Hubo diferencias", "Indica las cantidades realmente entregadas, incluyendo cero."],
           ] as const).map(([valor, titulo, texto]) => <label key={valor} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3 ${resultado === valor ? "border-primary bg-primary/5" : "border-border"}`}><input type="radio" name={`${id}-resultado`} className="mt-1 size-4 accent-primary" checked={resultado === valor} disabled={cargando} onChange={() => { if (resultado !== valor) { setResumen(null); setBalancePrevisto(null); } setResultado(valor); setError(null); }} /><span><span className="block text-sm font-semibold">{titulo}</span><span className="mt-1 block text-xs text-muted-foreground">{texto}</span></span></label>)}</fieldset>
           {productos}

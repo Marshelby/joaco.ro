@@ -1,6 +1,9 @@
 "use client";
 
-import { formatDateTimeCL } from "@/lib/formatters";
+import { ChevronDown } from "lucide-react";
+import { OrderHistoricalPromotionDisclosure } from "@/components/admin/order-historical-promotions";
+import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
+import { formatCLP, formatDateTimeCL } from "@/lib/formatters";
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,6 +11,40 @@ import { operarCargaAction } from "@/app/(admin)/admin/pedidos/carga-actions";
 import type { CargaJornada } from "@/lib/admin/cargas";
 import { OrderIdentity } from "@/components/admin/order-identity";
 import { Button } from "@/components/ui/button";
+
+type PedidoCarga = CargaJornada["pedidos"][number];
+type Producto = PedidoCarga["productos"][number] & Partial<NonNullable<PedidoCarga["productosComerciales"]>["normales"][number]>;
+
+function ProductosCarga({ pedido, salio }: { pedido: PedidoCarga; salio: boolean }) {
+  function renderItem(item: Producto) {
+    const cantidad = (valor: number) => item.unidad
+      ? formatearCantidadPreparacionEntrega(valor, item.presentacion ?? null, item.unidad, item.modo)
+      : String(valor);
+    return <li key={item.id} className="space-y-1 py-2">
+      <p className="font-medium">{item.nombre}{item.presentacion && ` · ${item.presentacion}`}</p>
+      <p className="text-xs">Solicitado: {item.solicitada == null ? "Sin dato histórico" : cantidad(item.solicitada)}
+        {" · "}Preparado: {item.cantidad == null ? salio || pedido.estado === "entrega_fallida" ? "Sin dato histórico" : "Sin preparar" : cantidad(item.cantidad)}
+        {salio && <> · Enviado: {item.enviada == null ? "Sin dato histórico" : cantidad(item.enviada)}</>}
+      </p>
+      <p className="text-xs text-muted-foreground">{!item.confirmado ? "Pendiente de confirmación"
+        : item.importe == null ? "Sin importe operativo histórico" : `Importe operativo: ${formatCLP(item.importe)}`}</p>
+    </li>;
+  }
+
+  return <details className="group/productos rounded-lg border bg-muted/20 px-3 text-sm sm:col-span-2">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 py-2 font-semibold text-primary [&::-webkit-details-marker]:hidden">
+      Revisar productos de {pedido.numero}
+      <ChevronDown className="size-4 group-open/productos:rotate-180" aria-hidden="true" />
+    </summary>
+    <ul className="divide-y border-t">
+      {(pedido.productosComerciales?.normales ?? pedido.productos).map(renderItem)}
+      {pedido.productosComerciales?.promociones.map(promocion => <li key={promocion.id} className="py-2">
+        <OrderHistoricalPromotionDisclosure promocion={promocion}>{promocion.componentes.map(renderItem)}</OrderHistoricalPromotionDisclosure>
+      </li>)}
+    </ul>
+    <Link className="inline-block min-h-11 py-2 text-primary underline" href={`/admin/pedidos/detalle/${pedido.id}`}>Ver pedido completo</Link>
+  </details>;
+}
 
 type Props = { fecha: string; carga: CargaJornada; habilitada: boolean; identidades?: Record<string, { nombreClienteSnapshot: string; nombreUbicacionSnapshot: string | null; numeroPedido: string }> };
 
@@ -60,7 +97,7 @@ function ControlCarga({ fecha, carga, habilitada, identidades = {} }: Props) {
       {carga.pedidos.map((p) => <div key={p.id} className="space-y-2 rounded-lg border p-3 sm:grid sm:grid-cols-2 sm:gap-3">
         <label className="flex min-h-11 items-center gap-3"><input type="checkbox" checked={porId.get(p.id)!.incluido} disabled={["cancelado", "entrega_fallida", "entregado"].includes(p.estado) && !porId.get(p.id)!.incluido} onChange={(e) => cambiar(p.id, { incluido: e.target.checked })} /><span><span className="block font-semibold">{identidades[p.id] ? "Incluir en la carga" : p.cliente}</span>{!identidades[p.id] ? <span className="block text-xs text-muted-foreground">{p.numero}</span> : null}<span className="block text-sm text-muted-foreground">Pedido: {p.estado} · {p.pendientes} productos pendientes{p.incluido === null ? " · Sin decisión guardada" : ""}</span></span></label>
         {identidades[p.id] ? <OrderIdentity pedido={identidades[p.id]} /> : null}
-        <details className="text-sm sm:col-span-2"><summary className="min-h-11 cursor-pointer py-2">Revisar productos de {p.numero}</summary><ul className="space-y-1">{p.productos.map((producto) => <li key={producto.id}>{producto.nombre} · Solicitado: {producto.solicitada ?? "Sin dato histórico"} · Enviado: {producto.enviada ?? "Sin dato histórico"} · {producto.confirmado ? `Preparado: ${producto.cantidad} · Importe: $${producto.importe}` : "Pendiente de confirmación"}</li>)}</ul><Link className="inline-block min-h-11 py-2 text-primary underline" href={`/admin/pedidos/detalle/${p.id}`}>Ver pedido completo</Link></details>
+        <ProductosCarga pedido={p} salio={salio} />
         {!porId.get(p.id)!.incluido && <label className="block text-sm">Motivo obligatorio de exclusión<input className="mt-1 min-h-11 w-full rounded border bg-background px-3" maxLength={2000} value={porId.get(p.id)!.motivo} onChange={(e) => cambiar(p.id, { motivo: e.target.value })} /></label>}
       </div>)}
     </fieldset>

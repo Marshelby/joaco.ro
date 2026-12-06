@@ -1,5 +1,6 @@
 "use client";
 
+import { prorratearAsignacionPromocional } from "@/lib/admin/pedido-promociones-historicas";
 import { useState, useTransition } from "react";
 import { cargarCorreccion, guardarCorreccion } from "@/app/(admin)/admin/correcciones-actions";
 import type { ContextoCorreccion, ReemplazoPago, SolicitudCorreccion } from "@/lib/admin/correcciones-types";
@@ -62,7 +63,13 @@ function EditorCorreccion({ contexto: c, vistaRuta }: { contexto: ContextoCorrec
         const regla = c.reglas.find(r => r.id === p.item_pedido_id);
         if (!regla || regla.preparacion == null) { setError("Falta la preparación autorizada de este producto."); return; }
         let importe: number;
-        if (cantidad === 0) importe = 0;
+        if (p.pedido_promocion_id) {
+          const prorrateado = prorratearAsignacionPromocional(regla.total_linea, p.cantidad_pedida, cantidad, p.modo_cantidad === "kg_fraccionable");
+          if (prorrateado === null || cantidad > p.cantidad_preparada) {
+            setError(`La cantidad promocional de ${p.nombre_producto} supera lo autorizado o tiene un formato inválido.`); return;
+          }
+          importe = Number(prorrateado);
+        } else if (cantidad === 0) importe = 0;
         else if (cantidad === Number(p.cantidad_preparada)) importe = Number(regla.preparacion);
         else if (cantidad === Number(p.cantidad_pedida)) importe = Number(regla.total_linea);
         else if (regla.total_final_administrativo !== null) { setError(`No existe una regla autorizada para esa cantidad de ${p.nombre_producto}.`); return; }
@@ -78,8 +85,16 @@ function EditorCorreccion({ contexto: c, vistaRuta }: { contexto: ContextoCorrec
         solicitud.items.push({ item_pedido_id: p.item_pedido_id, cantidad_entregada: cantidad });
         detalle.push(`${p.nombre_producto}: ${p.cantidad_entregada} → ${cantidad} ${p.unidad} (diferencia ${cantidad - Number(p.cantidad_entregada)}); ${formatCLP(p.importe_definitivo)} → ${formatCLP(importe)} (diferencia ${formatCLP(importe - Number(p.importe_definitivo))})`);
       }
+      if (c.vigente.productos.some(p => p.pedido_promocion_id)) {
+        if (!solicitud.items.some(item => item.cantidad_entregada > 0)) {
+          setError("La corrección requiere al menos una línea entregada."); return;
+        }
+        if (c.vigente.subtotal !== undefined && (subtotal > 15000) !== (c.vigente.subtotal > 15000)) {
+          setError("La corrección cambiaría la elegibilidad del beneficio registrado."); return;
+        }
+      }
       const total = subtotal + Number(c.original.costo_entrega) - Number(c.original.descuento);
-      if (!cambio || !Number.isSafeInteger(total) || total < 0) { setError("La propuesta debe contener cambios y un total válido."); return; }
+      if (!cambio || !Number.isSafeInteger(subtotal) || !Number.isSafeInteger(total) || total < 0) { setError("La propuesta debe contener cambios y un total válido."); return; }
       detalle.push(`Total vigente ${formatCLP(c.vigente.total)} → propuesto ${formatCLP(total)}. Diferencia: ${formatCLP(total - Number(c.vigente.total))}. Despacho ${formatCLP(c.original.costo_entrega)}; descuento ${formatCLP(c.original.descuento)}.`);
     } else {
       let total = 0;

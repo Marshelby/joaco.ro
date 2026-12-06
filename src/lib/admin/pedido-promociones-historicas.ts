@@ -1,3 +1,4 @@
+import { hasQuantityPrecision } from "@/lib/cart-quantity";
 import type { ItemPedidoAdmin } from "@/lib/admin/pedidos";
 import type { ModoCantidadSnapshot } from "@/lib/order-preparation";
 
@@ -33,12 +34,17 @@ function tieneReferencia<Item extends LineaAgrupable>(item: Item): item is Item 
   return item.referencia != null;
 }
 
-export function agruparProductosPedido<Item extends LineaAgrupable>(
+type GrupoHistorico = Omit<PromocionHistoricaPedido, "componentes">;
+
+export function agruparProductosPedido<
+  Item extends LineaAgrupable,
+  Grupo extends Pick<GrupoHistorico, "id" | "versionId"> = GrupoHistorico,
+>(
   items: readonly Item[],
-  grupos: readonly Omit<PromocionHistoricaPedido, "componentes">[],
+  grupos: readonly Grupo[],
 ) {
   const normales: Item[] = [];
-  const promociones: PromocionHistoricaPedido<Item & { referencia: NonNullable<Item["referencia"]> }>[] = grupos.map((grupo) => ({ ...grupo, componentes: [] }));
+  const promociones: (Grupo & { componentes: (Item & { referencia: NonNullable<Item["referencia"]> })[] })[] = grupos.map((grupo) => ({ ...grupo, componentes: [] }));
   const porId = new Map(promociones.map((grupo) => [grupo.id, grupo]));
 
   for (const item of items) {
@@ -56,4 +62,17 @@ export function agruparProductosPedido<Item extends LineaAgrupable>(
     throw new Error("No fue posible recuperar los componentes de una promoción histórica.");
   }
   return { normales, promociones };
+}
+
+// Replica el cociente entero de Fase 05 para vistas previas de cantidades.
+export function prorratearAsignacionPromocional(asignado: string | number, solicitada: number, cantidad: number, fraccionable: boolean) {
+  if (!hasQuantityPrecision(solicitada) || solicitada < 0.001 || solicitada >= 1e9 ||
+      !hasQuantityPrecision(cantidad) || cantidad < 0 || cantidad > solicitada ||
+      (!fraccionable && !Number.isInteger(cantidad)) ||
+      !/^\d+$/.test(String(asignado)) || !Number.isSafeInteger(Number(asignado))) return null;
+
+  const base = BigInt(Math.round(solicitada * 1000));
+  const unidades = BigInt(Math.round(cantidad * 1000));
+  const dos = BigInt(2);
+  return (dos * unidades * BigInt(asignado) + base) / (dos * base);
 }

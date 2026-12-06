@@ -9,6 +9,13 @@ import { formatFechaEntregaCorta } from "@/lib/delivery-date";
 import type { PedidoCuentaListado } from "@/lib/account/pedidos";
 
 export function OrderHistoryCard({ order }: { order: PedidoCuentaListado }) {
+  const entregaDefinitiva = order.estado === "entregado" && order.regimenContable === "entrega_v1";
+  const total = entregaDefinitiva ? order.totalVentaDefinitiva : order.totalVentaDefinitiva ?? order.totalFinal ?? order.total;
+  const etiquetaTotal = entregaDefinitiva || order.totalVentaDefinitiva !== null
+    || (order.regimenContable === "legado" && order.totalFinal !== null)
+    ? "Total final"
+    : order.regimenContable === "entrega_v1" ? "Total provisional" : "Total del pedido";
+
   return (
     <article id={`pedido-${order.id}`} className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-shadow hover:shadow-md">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 bg-primary/[0.03] px-4 py-3 sm:px-5">
@@ -30,7 +37,7 @@ export function OrderHistoryCard({ order }: { order: PedidoCuentaListado }) {
           <p className="flex items-center gap-2.5 text-xs text-muted-foreground"><Truck className="size-4 shrink-0 text-primary" aria-hidden="true" />{order.fechaEntrega ? `Entrega: ${formatFechaEntregaCorta(order.fechaEntrega)}` : "Entrega por programar"}</p>
         </div>
         <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-3 sm:gap-6 sm:border-0 sm:pt-0">
-          <div className="sm:text-right"><p className="text-xs text-muted-foreground">Total{order.totalFinal !== null ? " final" : ""}</p><p className="mt-0.5 text-xl font-semibold tracking-tight text-foreground tabular-nums">{formatCLP(order.totalFinal ?? order.total)}</p></div>
+          <div className="sm:text-right"><p className="text-xs text-muted-foreground">{etiquetaTotal}</p><p className="mt-0.5 text-xl font-semibold tracking-tight text-foreground tabular-nums">{total === null ? "Sin registro" : formatCLP(total)}</p></div>
           <OrderDetailDialog pedidoId={order.id} numeroPedido={order.numeroPedido} />
         </div>
       </div>

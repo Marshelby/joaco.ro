@@ -1,7 +1,12 @@
+import { OrderHistoricalPromotionDisclosure } from "@/components/admin/order-historical-promotions";
+import { indexarProductosEntrega } from "@/lib/admin/resultado-entrega";
+import type { PedidoEntregaAdmin } from "@/lib/admin/pedidos";
+import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 import Link from "next/link";
 import { bloqueJornada, cuadriculaDetalleJornada, importeJornada, tonoJornada } from "@/components/admin/jornada-colores";
 import { ROUTES } from "@/config/routes";
 import type { ContabilidadRutaPedido, ContabilidadRutas } from "@/lib/admin/rutas-contabilidad";
+import { DayCostSummary } from "@/components/admin/day-profit-summary";
 import { formatCLP } from "@/lib/formatters";
 
 function PagosPorMetodo({ aplicaciones, vistaJornada = false }: { aplicaciones: ContabilidadRutaPedido["aplicaciones"]; vistaJornada?: boolean }) {
@@ -24,10 +29,44 @@ export function RutasContabilidadPedido({ resumen, totalCobrado, ocultarImporte 
   </div>;
 }
 
-type PedidoJornada = { id: string; clienteId: string | null; nombreClienteSnapshot: string; numeroPedido: string };
+type PedidoJornada = Pick<PedidoEntregaAdmin, "id" | "clienteId" | "nombreClienteSnapshot" | "numeroPedido"> &
+  Partial<Pick<PedidoEntregaAdmin, "productosPreparacion" | "resultadoEntrega">>;
+
+function PromocionesContables({ pedido, total }: { pedido: PedidoJornada; total: number | null }) {
+  const grupos = pedido.productosPreparacion?.promociones;
+  if (!grupos?.length) return null;
+  const resultado = pedido.resultadoEntrega;
+  const porItem = indexarProductosEntrega(resultado?.productos);
+  const conciliado = total !== null && resultado != null && resultado.definitivo === total && porItem.size === resultado.productos.length;
+  return <details className="px-3 py-2">
+    <summary className="cursor-pointer font-semibold">Promociones del pedido</summary>
+    <div className="mt-2 space-y-2">
+      {grupos.map(grupo => {
+        const lineas = grupo.componentes.map(item => ({ item, entrega: conciliado ? porItem.get(item.id) : undefined }));
+        const importes = lineas.map(({ entrega }) => entrega?.importe_definitivo);
+        const efectivo = importes.every(importe => importe != null && importe >= 0 && Number.isSafeInteger(importe))
+          ? importes.reduce<bigint>((suma, importe) => suma + BigInt(importe ?? 0), BigInt(0))
+          : null;
+        return <OrderHistoricalPromotionDisclosure key={grupo.id} promocion={grupo} estado={
+          <span className="block text-xs">{efectivo === null ? "Importe efectivo sin verificar"
+            : `Efectivo ${formatCLP(efectivo)} · Diferencia ${formatCLP(efectivo - grupo.subtotal)}`}</span>
+        }>
+          {lineas.map(({ item, entrega }) => {
+            const formato = (cantidad: number) => formatearCantidadPreparacionEntrega(cantidad, item.nombrePresentacion, item.unidad, item.modoCantidadSnapshot);
+            return <li key={item.id} className="space-y-1 py-2">
+              <p className="font-medium">{item.nombreProducto} · {item.nombrePresentacion}</p>
+              <p>Pactado {formato(item.cantidad)} · {formatCLP(BigInt(item.referencia.totalAsignado))}</p>
+              <p>Entregado {entrega?.cantidad_entregada == null ? "Sin registro" : formato(entrega.cantidad_entregada)} · {entrega?.importe_definitivo == null ? "Sin importe" : formatCLP(entrega.importe_definitivo)}</p>
+            </li>;
+          })}
+        </OrderHistoricalPromotionDisclosure>;
+      })}
+    </div>
+  </details>;
+}
 const identificadorValido = (id: string | null): id is string => !!id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
-export function RutasContabilidadJornada({ datos, pedidos }: { datos: ContabilidadRutas | null; pedidos: readonly PedidoJornada[] }) {
+export function RutasContabilidadJornada({ fecha, datos, pedidos }: { fecha: string; datos: ContabilidadRutas | null; pedidos: readonly PedidoJornada[] }) {
   const unicos = [...new Map(pedidos.map(p => [p.id, p])).values()];
   const verificables = unicos.flatMap(p => {
     const r = datos?.[p.id];
@@ -48,6 +87,7 @@ export function RutasContabilidadJornada({ datos, pedidos }: { datos: Contabilid
     clientes.set(clave, cliente);
   }
   return <section className="space-y-3 text-xs" aria-label="Resumen contable de jornada">
+    <DayCostSummary fecha={fecha} />
     <p className="font-semibold">Pedidos de la fecha seleccionada · saldos actuales</p>
     {(faltantes > 0 || datos === null || !seguros) && <p role="status" className={`${bloqueJornada} ${seguros ? tonoJornada.informativo : tonoJornada.incidencia}`}>Cobertura incompleta: {verificables.length} de {unicos.length} pedidos con venta reconocida e importes verificables. {faltantes} sin datos suficientes. Los importes son subtotales; no representan el total de la jornada.{!seguros && " Suma fuera del rango seguro: importes agregados ocultos."}</p>}
     <p className="text-muted-foreground">{sinVenta} pedidos sin venta reconocida excluidos. {verificables.length} pedidos incluidos de {unicos.length}.</p>
@@ -65,6 +105,7 @@ export function RutasContabilidadJornada({ datos, pedidos }: { datos: Contabilid
         <ul className="mt-2 space-y-2">{cliente.filas.map(({ pedido, resumen }) => <li key={pedido.id} className="overflow-hidden rounded-md border">
           <Link prefetch={false} href={ROUTES.adminOrder(pedido.id)} className="block px-3 py-2 font-semibold text-primary underline underline-offset-2">Pedido {pedido.numeroPedido}</Link>
           <RutasContabilidadPedido resumen={resumen} vistaJornada />
+          <PromocionesContables pedido={pedido} total={resumen.importe_definitivo} />
         </li>)}</ul>
       </li>)}</ul></>}
     {faltantes > 0 && <details className="rounded-md border p-2"><summary className="min-h-11 cursor-pointer py-2 font-semibold">Pedidos sin cobertura contable ({faltantes})</summary><ul className="max-h-48 space-y-1 overflow-y-auto">{unicos.filter(p => !datos?.[p.id] || (datos[p.id].venta_reconocida && !verificables.some(f => f.pedido.id === p.id))).map(p => <li key={p.id} className="break-words">{identificadorValido(p.clienteId) ? <Link prefetch={false} href={ROUTES.adminCustomer(p.clienteId)} className="text-primary underline">{p.nombreClienteSnapshot}</Link> : p.nombreClienteSnapshot} · {p.numeroPedido} · Saldo no verificable</li>)}</ul></details>}

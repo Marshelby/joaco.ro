@@ -3,17 +3,24 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Check, Copy, ReceiptText, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { OrderHistoricalPromotionDisclosure } from "@/components/admin/order-historical-promotions";
 import { Button, buttonVariants } from "@/components/ui/button";
 
 type Campo = { id: string; etiqueta: string; valor: string | null; ausente?: string };
 type ValorCampo = Pick<Campo, "valor">;
+type ProductoFactura = { id: string; estado: string; campos: Campo[] };
 export type PedidoFactura = {
   id: string;
   numero: string;
   cliente: string;
   estado: ReactNode;
   tributarios: Campo[];
-  productos: { id: string; estado: string; campos: Campo[] }[];
+  productos: ProductoFactura[];
+  promociones: {
+    id: string; versionId: string; nombre: string; unidades: number; numeroVersion: number;
+    precioPack: string; subtotal: string; ahorro: string;
+    efectivo: string | null; diferencia: string | null; componentes: ProductoFactura[];
+  }[];
 };
 
 function SesionFacturas({ pedidos }: { pedidos: readonly PedidoFactura[] }) {
@@ -35,7 +42,9 @@ function SesionFacturas({ pedidos }: { pedidos: readonly PedidoFactura[] }) {
     }
     for (const pedido of pedidos) {
       registrar(`${pedido.id}:ficha:`, pedido.tributarios);
-      for (const producto of pedido.productos) registrar(`${pedido.id}:${producto.id}:`, producto.campos);
+      for (const producto of [...pedido.productos, ...pedido.promociones.flatMap(grupo => grupo.componentes)]) {
+        registrar(`${pedido.id}:${producto.id}:`, producto.campos);
+      }
     }
     valores.current = siguientes;
     setCopiados(anteriores => {
@@ -78,6 +87,13 @@ function SesionFacturas({ pedidos }: { pedidos: readonly PedidoFactura[] }) {
     </dl>;
   }
 
+  function mostrarProducto(pedidoId: string, producto: ProductoFactura) {
+    return <li key={producto.id} className="rounded-lg border p-2.5">
+      <p className="text-xs font-medium text-muted-foreground">{producto.estado}</p>
+      {mostrarCampos(`${pedidoId}:${producto.id}:`, producto.campos)}
+    </li>;
+  }
+
   return <>
     {error && <p role="alert" className="mb-2 text-sm text-destructive">No se pudo copiar. Intenta nuevamente.</p>}
     {pedidos.length === 0 ? <p className="text-sm text-muted-foreground">No hay pedidos con ficha tributaria para esta fecha.</p> :
@@ -101,11 +117,16 @@ function SesionFacturas({ pedidos }: { pedidos: readonly PedidoFactura[] }) {
             </section>
             <section className="space-y-2">
               <h3 className="text-sm font-semibold">Productos</h3>
-              {!fila.productos.length && <p className="text-sm text-muted-foreground">Sin líneas registradas.</p>}
-              {fila.productos.map(producto => <div key={producto.id} className="rounded-lg border p-2.5">
-                <p className="text-xs font-medium text-muted-foreground">{producto.estado}</p>
-                {mostrarCampos(`${fila.id}:${producto.id}:`, producto.campos)}
-              </div>)}
+              {!fila.productos.length && !fila.promociones.length && <p className="text-sm text-muted-foreground">Sin líneas registradas.</p>}
+              <ul className="space-y-2">
+                {fila.productos.map(producto => mostrarProducto(fila.id, producto))}
+                {fila.promociones.map(grupo => <li key={grupo.id}>
+                  <OrderHistoricalPromotionDisclosure promocion={grupo} estado={grupo.efectivo !== null &&
+                    <span className="block text-xs">Importe efectivo {grupo.efectivo} · Diferencia {grupo.diferencia}</span>}>
+                    {grupo.componentes.map(producto => mostrarProducto(fila.id, producto))}
+                  </OrderHistoricalPromotionDisclosure>
+                </li>)}
+              </ul>
               <p className="text-xs text-muted-foreground">Totales tributarios no disponibles. Falta verificar el tratamiento de IVA de las líneas.</p>
             </section>
           </div>}

@@ -168,15 +168,13 @@ export function DeliveryOrderCard({ pedido, nombreEmisor, operativa = false, num
               <h4 className="text-sm font-semibold text-foreground">Productos</h4>
               {pedido.items.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No hay productos registrados en este pedido.</p> : (
                 <GuardadoPreparacionPedido><ul className="mt-2 divide-y divide-border">
-                  {vistaPreparacion ? <PreparationOrderProducts pedido={pedido} renderItem={item => permiteEditar ? (
+                  <PreparationOrderProducts pedido={pedido} renderItem={item => vistaPreparacion && permiteEditar ? (
                     <li key={item.id} className="list-none"><ul><ControlProducto item={item} version={pedido.versionPreparacion} /></ul></li>
-                  ) : item.referencia ? (
+                  ) : vistaPreparacion && item.referencia ? (
                     <PreparationCompactItemControl key={item.id} item={item} version={pedido.versionPreparacion} soloPreparacion soloLectura />
                   ) : (
                     <DeliveryProductDetail key={item.id} item={item} contexto={pedido.contextoEntrega} />
-                  )} /> : pedido.items.map(item => (
-                    <DeliveryProductDetail key={item.id} item={item} contexto={pedido.contextoEntrega} />
-                  ))}
+                  )} />
                 </ul></GuardadoPreparacionPedido>
               )}
               <DeliveryOrderTotals pedido={pedido} />

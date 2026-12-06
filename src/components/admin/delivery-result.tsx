@@ -1,3 +1,7 @@
+import { OrderHistoricalPromotionDisclosure } from "@/components/admin/order-historical-promotions";
+import type { PromocionHistoricaPedido } from "@/lib/admin/pedido-promociones-historicas";
+import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
+import type { ModoCantidadSnapshot } from "@/lib/order-preparation";
 import type { ReactNode } from "react";
 import { accionesPedido, filaPedido, OrderListData, OrderListIdentity, tarjetaPedido } from "@/components/admin/order-list-row";
 import { bloqueJornada, cuadriculaDetalleJornada, encabezadoProductoJornada, importeJornada, presentacionProductoJornada, tonoJornada } from "@/components/admin/jornada-colores";
@@ -31,8 +35,21 @@ function diferenciaProducto(p: Producto) {
 }
 
 export function presentarResultadoEntrega(estado: EstadoPedidoAdmin, original: number, resultado?: ResultadoEntrega | null, solicitados: readonly Producto[] = [], contexto?: ContextoEntrega) {
+  if (estado === "entrega_fallida") {
+    solicitados = contexto?.intento?.lineas.map(linea => ({
+      item_pedido_id: linea.id,
+      nombre_producto: linea.nombre ?? linea.id,
+      nombre_presentacion: linea.presentacion,
+      unidad: linea.unidad ?? "",
+      cantidad_pedida: linea.pedida === null ? null : Number(linea.pedida),
+      cantidad_entregada: linea.entregada === null ? null : Number(linea.entregada),
+      importe_original: linea.pactado === null ? null : Number(linea.pactado),
+      importe_definitivo: null,
+    })) ?? [];
+    resultado = null;
+  }
   const registrados = new Map(resultado?.productos.map(p => [p.item_pedido_id, p]));
-  const entregados = new Map(contexto?.venta?.productos.map(p => [p.item_pedido_id, p]));
+  const entregados = new Map((estado === "entrega_fallida" ? undefined : contexto?.venta?.productos)?.map(p => [p.item_pedido_id, p]));
   const productos = solicitados.map(p => {
     const registro = registrados.get(p.item_pedido_id);
     const entrega = entregados.get(p.item_pedido_id);
@@ -46,14 +63,14 @@ export function presentarResultadoEntrega(estado: EstadoPedidoAdmin, original: n
     };
   });
   productos.push(...registrados.values());
-  const definitivo = resultado?.definitivo ?? contexto?.venta?.total ?? null;
+  const definitivo = resultado?.definitivo ?? (estado === "entrega_fallida" ? null : contexto?.venta?.total) ?? null;
   const diferencia = definitivo === null ? null : definitivo - original;
   const faltanCantidades = !productos.length || productos.some(p => p.cantidad_pedida == null || p.cantidad_entregada == null);
   const parcial = productos.some(p => p.cantidad_pedida != null && p.cantidad_entregada != null && p.cantidad_entregada < p.cantidad_pedida);
   const tipo: ResultadoVisual = estado === "entrega_fallida" ? "fallida" : parcial ? "parcial"
     : productos.some(diferenciaProducto) || (diferencia != null && diferencia !== 0) ? "diferencias"
     : faltanCantidades ? "historica" : "completa";
-  return { tipo, productos, faltanCantidades, original, definitivo, diferencia, resultado };
+  return { tipo, productos, faltanCantidades, original, definitivo, diferencia, resultado, totalPactadoIntento: contexto?.intento?.total_pactado ?? null };
 }
 
 export function productoSolicitado(id: string, nombre: string, presentacion: string | null, unidad: string, cantidad: number, importe: number | null = null): Producto {
@@ -63,7 +80,7 @@ export function productoSolicitado(id: string, nombre: string, presentacion: str
 type Presentacion = ReturnType<typeof presentarResultadoEntrega>;
 
 export function importeResultado(datos: Presentacion, vigente?: number | null) {
-  if (datos.tipo === "fallida") return { etiqueta: "Total original", valor: datos.original };
+  if (datos.tipo === "fallida") return { etiqueta: "Total pactado", valor: datos.totalPactadoIntento };
   if (vigente != null) return { etiqueta: "Importe definitivo vigente", valor: vigente };
   if (datos.definitivo != null) return { etiqueta: "Importe definitivo registrado", valor: datos.definitivo };
   return { etiqueta: "Total original", valor: datos.original };
@@ -81,7 +98,7 @@ export function DeliveryResultHeader({ tipo, cliente, numero, parada, importe, v
     </span>}
     {importe && <span className="min-w-0">
       <span className="block text-xs text-muted-foreground">{importe.etiqueta}</span>
-      <span className={vistaRuta ? `${importeJornada} ${importe.etiqueta === "Total original" ? tonoJornada.informativo : tonoJornada.venta}` : "block text-sm font-semibold tabular-nums"}>{formatCLP(importe.valor)}</span>
+      <span className={vistaRuta ? `${importeJornada} ${["Total original", "Total pactado"].includes(importe.etiqueta) ? tonoJornada.informativo : tonoJornada.venta}` : "block text-sm font-semibold tabular-nums"}>{importe.valor === null ? "Sin registro" : formatCLP(importe.valor)}</span>
     </span>}
   </span>;
 }
@@ -99,7 +116,7 @@ export function DeliveryResult({ children, compact, ...resumen }: Resumen & {
       <div className={filaPedido}>
         <OrderListIdentity cliente={resumen.cliente ?? ""} referencia={resumen.numero && `Pedido ${resumen.numero}`} ubicacion={compact.ubicacion} />
         <span className={`justify-self-start rounded-full px-2 py-0.5 text-xs font-semibold ${estilos[resumen.tipo].etiqueta}`}>{estilos[resumen.tipo].titulo}</span>
-        <OrderListData solicitud={compact.solicitud} ocultarEntrega importe={formatCLP(resumen.importe.valor)} etiquetaImporte={resumen.importe.etiqueta} />
+        <OrderListData solicitud={compact.solicitud} ocultarEntrega importe={resumen.importe.valor === null ? "Sin registro" : formatCLP(resumen.importe.valor)} etiquetaImporte={resumen.importe.etiqueta} />
         <div className={accionesPedido}>{compact.acciones}</div>
       </div>
       <details className="group/resultado border-t border-border">
@@ -126,7 +143,22 @@ function diferenciaFormateada(valor: number) {
   return `${valor > 0 ? "+" : ""}${formatCLP(valor)}`;
 }
 
-export function DeliveryResultDetails({ datos, contexto, fallo, responsableHistorico, ocultarOriginal = false, vistaRuta = false, children }: { datos: Presentacion; ocultarOriginal?: boolean; vistaRuta?: boolean; contexto?: ContextoEntrega; fallo?: FalloEntrega | null; responsableHistorico?: string; children?: ReactNode }) {
+type PromocionResultado = PromocionHistoricaPedido<{
+  id: string;
+  referencia: { modoCantidad: ModoCantidadSnapshot | null };
+}>;
+
+export function DeliveryResultDetails({ datos, contexto, fallo, responsableHistorico, ocultarOriginal = false, vistaRuta = false, children, promociones, cantidadesPreparadas }: {
+  datos: Presentacion;
+  ocultarOriginal?: boolean;
+  vistaRuta?: boolean;
+  contexto?: ContextoEntrega;
+  fallo?: FalloEntrega | null;
+  responsableHistorico?: string;
+  children?: ReactNode;
+  promociones?: readonly PromocionResultado[];
+  cantidadesPreparadas?: ReadonlyMap<string, number | null>;
+}) {
   const { tipo, productos, faltanCantidades, diferencia, original, resultado } = datos;
   const rol = resultado?.rol_actor;
   const actor = resultado?.actor;
@@ -136,6 +168,53 @@ export function DeliveryResultDetails({ datos, contexto, fallo, responsableHisto
   const estiloDato = (tono: keyof typeof tonoJornada, clase?: string) =>
     vistaRuta ? `${bloqueJornada} ${tonoJornada[tono]} ${clase ?? ""}` : clase;
   const valor = vistaRuta ? "font-semibold" : undefined;
+  const porItem = new Map(productos.map(p => [p.item_pedido_id, p]));
+  const grupos = tipo === "fallida" ? promociones?.map(grupo => ({
+    ...grupo,
+    componentes: grupo.componentes.filter(item => contexto?.intento?.lineas.some(
+      linea => linea.id === item.id && linea.grupo === grupo.id && linea.version_promocion === grupo.versionId,
+    )),
+  })).filter(grupo => grupo.componentes.length) : promociones;
+  const idsPromocionales = new Set(grupos?.flatMap(grupo => grupo.componentes.map(item => item.id)));
+  function renderProducto(p: Producto, modo?: ModoCantidadSnapshot | null) {
+    const enviado = enviados.get(p.item_pedido_id);
+    const linea = contexto?.intento?.lineas.find(linea => linea.id === p.item_pedido_id);
+    const preparado = tipo === "fallida"
+      ? linea?.preparada == null ? null : Number(linea.preparada)
+      : enviado ?? cantidadesPreparadas?.get(p.item_pedido_id);
+    const formato = (cantidad: number) => modo === undefined
+      ? formatearCantidadConUnidadEntrega(cantidad, p.unidad)
+      : formatearCantidadPreparacionEntrega(cantidad, p.nombre_presentacion, p.unidad, modo);
+    return <li key={p.item_pedido_id} className={vistaRuta ? "grid min-w-0 items-start gap-1.5 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "grid gap-1 py-2 sm:grid-cols-2"}>
+      <div className={vistaRuta ? "min-w-0" : "contents"}>
+        {vistaRuta && <div className={encabezadoProductoJornada}>
+          <p className="text-sm font-semibold">{p.nombre_producto}</p>
+          {p.nombre_presentacion && <p className={presentacionProductoJornada}>{p.nombre_presentacion}</p>}
+        </div>}
+        {(!vistaRuta || diferenciaProducto(p)) && <p className={vistaRuta ? "mt-0.5" : "font-medium"}>{!vistaRuta && [p.nombre_producto, p.nombre_presentacion].filter(Boolean).join(" · ")}{diferenciaProducto(p) && <span className="block text-xs font-semibold text-amber-800 dark:text-amber-300">Producto afectado</span>}</p>}
+      </div>
+      <dl className={vistaRuta ? cuadriculaDetalleJornada : "grid grid-cols-2 gap-2 text-xs tabular-nums"}>
+        <div className={estiloDato(p.cantidad_pedida == null ? "informativo" : "planificado")}><dt>Solicitado</dt><dd className={valor}>{p.cantidad_pedida == null ? "Sin registro" : formato(p.cantidad_pedida)}</dd></div>
+        <div className={estiloDato(p.cantidad_entregada == null ? "informativo" : "completado")}><dt>Entregado</dt><dd className={valor}>{p.cantidad_entregada == null ? "Sin registro" : formato(p.cantidad_entregada)}</dd></div>
+        {(modo !== undefined || tipo === "fallida") && <div className={estiloDato("informativo")}><dt>Preparado</dt><dd className={valor}>{preparado == null ? "Sin registro" : formato(preparado)}</dd></div>}
+        {enviado != null && <div className={estiloDato("informativo")}><dt>Enviado</dt><dd className={valor}>{formato(enviado)}</dd></div>}
+        {p.importe_original != null && p.importe_definitivo != null && p.importe_original !== p.importe_definitivo && <div className={estiloDato(p.importe_definitivo < p.importe_original ? "incidencia" : "pendiente", vistaRuta ? "col-span-full" : "col-span-2")}><dt>Diferencia de importe</dt><dd className={valor}>{diferenciaFormateada(p.importe_definitivo - p.importe_original)}</dd></div>}
+      </dl>
+    </li>;
+  }
+  const tituloProductos = tieneAfectados ? "Productos y diferencias" : "Productos";
+  const listaProductos = <ul className="mt-1 divide-y divide-border">
+    {productos.filter(p => !idsPromocionales.has(p.item_pedido_id)).map(p => renderProducto(p))}
+    {grupos?.map(promocion => {
+      const componentes = promocion.componentes.flatMap(item => {
+        const producto = porItem.get(item.id);
+        return producto ? [renderProducto(producto, item.referencia.modoCantidad)] : [];
+      });
+      return componentes.length > 0 && <li key={promocion.id} className="py-2">
+        <OrderHistoricalPromotionDisclosure promocion={promocion}>{componentes}</OrderHistoricalPromotionDisclosure>
+      </li>;
+    })}
+  </ul>;
   return <div className={vistaRuta ? "min-w-0 space-y-2 text-sm wrap-anywhere" : "space-y-3 text-sm [overflow-wrap:anywhere]"}>
     {fallo && <dl className={vistaRuta ? cuadriculaDetalleJornada : "grid gap-2 sm:grid-cols-2"}>
       {fallo.motivo && <div className={estiloDato("incidencia")}><dt className={vistaRuta ? "font-semibold" : "text-muted-foreground"}>Motivo</dt><dd>{fallo.motivo}</dd></div>}
@@ -149,26 +228,14 @@ export function DeliveryResultDetails({ datos, contexto, fallo, responsableHisto
       {!ocultarOriginal && <div className={estiloDato("informativo")}><dt className={vistaRuta ? undefined : "text-muted-foreground"}>Total original</dt><dd className="font-semibold">{formatCLP(original)}</dd></div>}
       <div className={estiloDato(diferencia < 0 ? "incidencia" : "pendiente")}><dt className={vistaRuta ? undefined : "text-muted-foreground"}>Diferencia respecto del total original</dt><dd className="font-semibold">{diferenciaFormateada(diferencia)}</dd></div>
     </dl>}
-    {productos.length > 0 && <div>
-      <p className="font-semibold">{tieneAfectados ? "Productos y diferencias" : "Productos"}</p>
-      <ul className="mt-1 divide-y divide-border">
-        {productos.map(p => <li key={p.item_pedido_id} className={vistaRuta ? "grid min-w-0 items-start gap-1.5 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "grid gap-1 py-2 sm:grid-cols-2"}>
-          <div className={vistaRuta ? "min-w-0" : "contents"}>
-            {vistaRuta && <div className={encabezadoProductoJornada}>
-              <p className="text-sm font-semibold">{p.nombre_producto}</p>
-              {p.nombre_presentacion && <p className={presentacionProductoJornada}>{p.nombre_presentacion}</p>}
-            </div>}
-            {(!vistaRuta || diferenciaProducto(p)) && <p className={vistaRuta ? "mt-0.5" : "font-medium"}>{!vistaRuta && [p.nombre_producto, p.nombre_presentacion].filter(Boolean).join(" · ")}{diferenciaProducto(p) && <span className="block text-xs font-semibold text-amber-800 dark:text-amber-300">Producto afectado</span>}</p>}
-          </div>
-          <dl className={vistaRuta ? cuadriculaDetalleJornada : "grid grid-cols-2 gap-2 text-xs tabular-nums"}>
-            <div className={estiloDato(p.cantidad_pedida == null ? "informativo" : "planificado")}><dt>Solicitado</dt><dd className={valor}>{p.cantidad_pedida == null ? "Sin registro" : formatearCantidadConUnidadEntrega(p.cantidad_pedida, p.unidad)}</dd></div>
-            <div className={estiloDato(p.cantidad_entregada == null ? "informativo" : "completado")}><dt>Entregado</dt><dd className={valor}>{p.cantidad_entregada == null ? "Sin registro" : formatearCantidadConUnidadEntrega(p.cantidad_entregada, p.unidad)}</dd></div>
-            {enviados.has(p.item_pedido_id) && <div className={estiloDato("informativo")}><dt>Enviado</dt><dd className={valor}>{formatearCantidadConUnidadEntrega(enviados.get(p.item_pedido_id)!, p.unidad)}</dd></div>}
-            {p.importe_original != null && p.importe_definitivo != null && p.importe_original !== p.importe_definitivo && <div className={estiloDato(p.importe_definitivo < p.importe_original ? "incidencia" : "pendiente", vistaRuta ? "col-span-full" : "col-span-2")}><dt>Diferencia de importe</dt><dd className={valor}>{diferenciaFormateada(p.importe_definitivo - p.importe_original)}</dd></div>}
-          </dl>
-        </li>)}
-      </ul>
-    </div>}
+    {productos.length > 0 && (grupos?.length ? <details className="group/productos">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+        {tituloProductos}
+        <ChevronDown className="size-4 group-open/productos:rotate-180" aria-hidden="true" />
+      </summary>
+      {listaProductos}
+    </details> : <div><p className="font-semibold">{tituloProductos}</p>{listaProductos}</div>)}
+    {tipo === "fallida" && faltanCantidades && <p className="text-xs text-muted-foreground">Evidencia histórica de cantidades incompleta para este intento.</p>}
     {tipo === "fallida" && !fallo?.motivo && <p className="text-xs text-muted-foreground">Motivo sin registro disponible.</p>}
     {tipo !== "fallida" && faltanCantidades && <p className="text-xs text-muted-foreground">El historial disponible conserva un registro incompleto de las cantidades entregadas.</p>}
     {contexto && (!fallo?.observaciones || contexto.observacion?.texto !== fallo.observaciones) && <DeliveryObservation contexto={contexto} />}

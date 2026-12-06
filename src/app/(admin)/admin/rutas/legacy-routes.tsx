@@ -1,3 +1,5 @@
+import { DeliveryAttemptHistory } from "@/components/admin/delivery-attempt-history";
+import { PreparationOrderProducts } from "@/components/admin/preparation-order-products";
 import { ConstanciaFotoDialog } from "@/components/admin/constancia-foto-dialog";
 import { AccionesDocumentosJornada } from "./acciones-documentos-jornada";
 import { OrderDeliveryImage } from "@/components/admin/order-delivery-image";
@@ -68,6 +70,7 @@ export default async function AdminRoutesPage({ searchParams }: {
   const enRuta = entrega.pedidos.filter((pedido) => pedido.estado === "en_reparto").length;
 
   return <div className="space-y-4">
+    <DeliveryAttemptHistory fecha={fecha} />
     <PageHeader title="Rutas" description="Preparación y reparto · Hidro Leufú" actions={<ActionLink href="/admin/pedidos" variant="secondary">Ver pedidos</ActionLink>} />
     <section className="space-y-4 rounded-xl border border-border bg-card p-4" aria-label="Fecha de operación">
       <nav className="flex gap-2 overflow-x-auto pb-2" aria-label="Próximos siete días">
@@ -94,7 +97,7 @@ export default async function AdminRoutesPage({ searchParams }: {
         ["Listos / en reparto", `${listos} / ${enRuta}`],
       ].map(([titulo, valor]) => <div key={titulo} className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">{titulo}</p><p className="mt-1 break-words text-xl font-semibold">{valor}</p></div>)}
     </section>
-    <JornadaControles key={fecha} utilidad={<DayProfitSummary fecha={fecha} />} productos={<DayPurchasesSummary fecha={fecha} productos={entrega.resumenProductos} />} contabilidad={<RutasContabilidadJornada datos={contabilidad} pedidos={entrega.pedidos} />} />
+    <JornadaControles key={fecha} utilidad={<DayProfitSummary fecha={fecha} />} productos={<DayPurchasesSummary fecha={fecha} productos={entrega.resumenProductos} />} contabilidad={<RutasContabilidadJornada fecha={fecha} datos={contabilidad} pedidos={entrega.pedidos} />} />
     {entrega.pedidos.length === 0 ? <EmptyState title="No hay pedidos para esta fecha" description="Los pedidos con fecha efectiva de entrega aparecerán aquí, desde su recepción." /> : <>
       <section aria-label="Pedidos de la fecha" className="space-y-3">
         <h2 className="text-lg font-semibold">Preparación de pedidos</h2>
@@ -123,7 +126,7 @@ export default async function AdminRoutesPage({ searchParams }: {
                   <p className="text-xs text-muted-foreground">Pedido {pedido.numeroPedido}</p>
                   <details className="rounded-lg border border-border p-3">
                     <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">Ver productos</summary>
-                    <ul className="divide-y divide-border">{pedido.items.map(item => <DeliveryProductDetail vistaRuta key={item.id} item={item} contexto={pedido.contextoEntrega} coloresLegacy />)}</ul>
+                    <ul className="divide-y divide-border"><PreparationOrderProducts pedido={pedido} renderItem={item => <DeliveryProductDetail vistaRuta key={item.id} item={item} contexto={pedido.contextoEntrega} coloresLegacy />} /></ul>
                     <DeliveryOrderTotals vistaRuta pedido={pedido} />
                   </details>
                   <RutasContabilidadPedido vistaRuta resumen={cuenta} totalCobrado={null} /><DeliveryObservation contexto={pedido.contextoEntrega} />

@@ -1,6 +1,7 @@
 import { OrderDeliveryDateGroups } from "@/components/admin/order-delivery-date-groups";
+import { leerContextoEntrega } from "@/lib/admin/entrega-contexto";
 import { obtenerUltimosFallosEntrega } from "@/lib/admin/intentos-entrega";
-import { DeliveryResult, DeliveryResultDetails, importeResultado, presentarResultadoEntrega, productoSolicitado } from "@/components/admin/delivery-result";
+import { DeliveryResult, DeliveryResultDetails, importeResultado, presentarResultadoEntrega } from "@/components/admin/delivery-result";
 import { UndeliveredHistoryLink, UndeliveredScrollRestoration } from "@/components/admin/undelivered-history-navigation";
 import { UndeliveredOrderActions } from "@/components/admin/undelivered-order-actions";
 import { ActionLink } from "@/components/ui/action-link";
@@ -12,10 +13,14 @@ export async function UndeliveredOrders({ filtros }: { filtros: FiltrosNoEntrega
   const resultado = filtros.q || filtros.desde || filtros.hasta || filtros.pagina
     ? await obtenerNoEntregados(filtros)
     : await obtenerNoEntregadosSinFiltros();
-  const [fallos, fechasSolicitud] = await Promise.all([
+  const [fallos, fechasSolicitud, contextos] = await Promise.all([
     obtenerUltimosFallosEntrega(resultado.pedidos.filter(p => !p.historico).map(p => p.id)),
     obtenerFechasSolicitudNoEntregados(resultado.pedidos).catch(() => new Map<string, string>()),
+    Promise.all(resultado.pedidos.map(async p =>
+      [p.id, p.historico || !p.fecha_entrega ? undefined : await leerContextoEntrega(p.id, p.fecha_entrega, "entrega_fallida")] as const)),
+
   ]);
+  const contextoPorPedido = new Map(contextos);
   const hrefPagina = (pagina: number) => `/admin/pedidos?${new URLSearchParams({ filtro: "no-entregados", q: filtros.q ?? "", desde: filtros.desde ?? "", hasta: filtros.hasta ?? "", pagina: String(pagina) })}`;
   const inputClass = "mt-1 min-h-9 w-full rounded-lg border border-input bg-background px-3 text-sm";
   return <section className="space-y-3" aria-labelledby="no-entregados-title">
@@ -35,8 +40,8 @@ export async function UndeliveredOrders({ filtros }: { filtros: FiltrosNoEntrega
       {resultado.pedidos.length ? <OrderDeliveryDateGroups pedidos={resultado.pedidos} fechaEntrega={p => p.fecha_entrega} orden="descendente">
         {grupo => <ul className="space-y-1.5" aria-label="Pedidos no entregados">
           {grupo.map(p => {
-            const datos = presentarResultadoEntrega("entrega_fallida", p.total, null,
-              p.productos.map((producto, i) => productoSolicitado(String(i), producto.nombre, producto.presentacion, producto.unidad, producto.cantidad)));
+            const contexto = contextoPorPedido.get(p.id);
+            const datos = presentarResultadoEntrega("entrega_fallida", p.total, null, [], contexto);
             const fallo = fallos.get(p.id);
             return <li key={p.id} className="min-w-0">
               <DeliveryResult tipo={datos.tipo} cliente={p.cliente} numero={p.numero_pedido} importe={importeResultado(datos)}
@@ -48,7 +53,7 @@ export async function UndeliveredOrders({ filtros }: { filtros: FiltrosNoEntrega
                   </>,
                 }}>
                 <p className="text-xs text-muted-foreground">{p.historico ? "Histórico · revisar evidencia" : "Pendiente de resolución"}</p>
-                <DeliveryResultDetails datos={datos} fallo={{ motivo: p.motivo, observaciones: p.observaciones, fecha: p.fecha_fallo, actor: fallo?.fecha === p.fecha_fallo ? fallo?.actor ?? "Responsable no registrado" : "Responsable no registrado" }} />
+                <DeliveryResultDetails datos={datos} contexto={contexto} fallo={{ motivo: p.motivo, observaciones: p.observaciones, fecha: p.fecha_fallo, actor: fallo?.fecha === p.fecha_fallo ? fallo?.actor ?? "Responsable no registrado" : "Responsable no registrado" }} />
                 <UndeliveredOrderActions pedidoId={p.id} historico={p.historico} />
               </DeliveryResult>
             </li>;

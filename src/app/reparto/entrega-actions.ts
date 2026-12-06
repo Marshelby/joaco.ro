@@ -5,7 +5,7 @@ import { exigirRepartidor } from "@/lib/reparto/server";
 import type { SolicitudConCobro } from "@/app/(admin)/admin/rutas/entrega-actions";
 import type { SolicitudEntregaFallida } from "@/app/(admin)/admin/rutas/fallida-actions";
 import type { RespuestaConfirmacion } from "@/app/(admin)/admin/rutas/entrega-confirmacion";
-import { totalesEntrega, type DatosVistaEntrega } from "@/app/(admin)/admin/rutas/entrega-preview";
+import { importeLineaEntrega, totalesEntrega, type DatosVistaEntrega } from "@/app/(admin)/admin/rutas/entrega-preview";
 import { solicitudValida, cobroValido, leerBalanceEntrega } from "@/app/(admin)/admin/rutas/entrega-validacion";
 
 export type AmbitoEntregaReparto = { ruta?: string; fecha: string; asignacion: number };
@@ -28,6 +28,16 @@ export async function cargarVistaReparto(ambito: AmbitoEntregaReparto, pedido: s
   const errorImportes = "Importes de preparación incompatibles. Requiere revisión de la instalación.";
   if (resumen.productos.length !== reglas.length || resumen.productos.some(p => !p || typeof p.nombre !== "string" || typeof p.unidad !== "string" ||
       !Number.isFinite(p.cantidad) || p.cantidad < 0 || !Number.isSafeInteger(p.importe) || p.importe < 0 || !reglas.some(r => r?.id === p.id))) return { error: errorImportes };
+  const porId = new Map(reglas.map(regla => [regla.id, regla]));
+  const cantidades = new Map(resumen.solicitud.p_items.map(item => [item.item_pedido_id, item.cantidad_entregada]));
+  if (porId.size !== reglas.length || cantidades.size !== reglas.length ||
+      new Set(resumen.productos.map(item => item.id)).size !== reglas.length ||
+      resumen.productos.some(item => {
+        const regla = porId.get(item.id)!;
+        return cantidades.get(item.id) !== item.cantidad ||
+          !(regla.pedido_promocion_id === null || typeof regla.pedido_promocion_id === "string") ||
+          (regla.pedido_promocion_id !== null && importeLineaEntrega(regla, item, item.cantidad) !== item.importe);
+      })) return { error: errorImportes };
   const totales = totalesEntrega(resumen.productos, resumen.costoEntrega, resumen.descuento);
   if (!totales || resumen.subtotal !== totales.subtotal || resumen.total !== totales.total) return { error: errorImportes };
   return { datos };

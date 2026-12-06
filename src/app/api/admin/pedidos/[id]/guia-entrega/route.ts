@@ -12,7 +12,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return new Response(null, { status: 404 });
   }
 
-  const pedido = await obtenerPedidoAdmin(id);
+  const pedido = await obtenerPedidoAdmin(id, true);
   if (!pedido || !fechaEntregaDefinitiva(pedido)) return new Response(null, { status: 404 });
 
   const [resultados, contabilidad] = await Promise.all([

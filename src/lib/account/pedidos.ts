@@ -30,6 +30,8 @@ export type PedidoCuentaListado = {
   fechaEntrega: string | null;
   total: number;
   totalFinal: number | null;
+  totalVentaDefinitiva: number | null;
+  regimenContable: "legado" | "entrega_v1";
   preparacionEstado: PreparacionEstado | null;
   cantidadLineas: number;
   resumenProductos: string[];
@@ -55,8 +57,6 @@ export type HistorialEstadoPedidoCuenta = {
 };
 
 export type PedidoCuentaDetalle = PedidoCuentaListado & {
-  totalVentaDefinitiva: number | null;
-  regimenContable: "legado" | "entrega_v1";
   metodosPagoPrevistos: readonly MetodoPagoPrevisto[] | null;
   direccionSnapshot: string | null;
   comunaSnapshot: string | null;
@@ -99,13 +99,14 @@ type PedidoListadoFila = {
   fecha_entrega: string | null;
   total: number | string;
   total_final: number | string | null;
+  regimen_contable: PedidoCuentaListado["regimenContable"];
+  total_venta_definitiva: SnapshotVenta["total"] | null;
+  correcciones_venta_entregada: Array<Pick<SnapshotVenta, "total">> | null;
   preparacion_estado: PreparacionEstado | null;
   items_pedido: Array<{ id: string; nombre_producto_snapshot: string }> | null;
 };
 
 type PedidoDetalleFila = Omit<PedidoListadoFila, "items_pedido"> & {
-  regimen_contable: PedidoCuentaDetalle["regimenContable"];
-  total_venta_definitiva: SnapshotVenta["total"] | null;
   metodos_pago_previstos: string[] | null;
   direccion_snapshot: string | null;
   comuna_snapshot: string | null;
@@ -146,6 +147,8 @@ type ItemRepeticionFila = {
 };
 
 function mapPedidoListado(fila: PedidoListadoFila): PedidoCuentaListado {
+  const correccion = fila.correcciones_venta_entregada?.[0];
+  const definitivo = correccion ? correccion.total : fila.total_venta_definitiva;
   return {
     id: fila.id,
     numeroPedido: fila.numero_pedido,
@@ -154,6 +157,8 @@ function mapPedidoListado(fila: PedidoListadoFila): PedidoCuentaListado {
     fechaEntrega: fila.fecha_entrega,
     total: Number(fila.total),
     totalFinal: fila.total_final === null ? null : Number(fila.total_final),
+    totalVentaDefinitiva: fila.estado === "entregado" && typeof definitivo === "number" && Number.isSafeInteger(definitivo) && definitivo >= 0 ? definitivo : null,
+    regimenContable: fila.regimen_contable,
     preparacionEstado: fila.preparacion_estado,
     cantidadLineas: fila.items_pedido?.length ?? 0,
     resumenProductos: (fila.items_pedido ?? []).slice(0, 3).map((item) => item.nombre_producto_snapshot),
@@ -167,12 +172,15 @@ export async function obtenerPedidosCuenta(): Promise<readonly PedidoCuentaLista
   const supabase = await crearClienteSupabaseServidor();
   const { data, error } = await supabase
     .from("pedidos")
-    .select("id,numero_pedido,estado,fecha_creacion,fecha_entrega,total,total_final,preparacion_estado,items_pedido(id,nombre_producto_snapshot)")
+    .select("id,numero_pedido,estado,fecha_creacion,fecha_entrega,total,total_final,preparacion_estado,regimen_contable,total_venta_definitiva:venta_definitiva_snapshot->total,correcciones_venta_entregada(total:nuevos->total),items_pedido(id,nombre_producto_snapshot)")
     .eq("cliente_id", cliente.id)
-    .order("fecha_creacion", { ascending: false });
+    .order("version", { referencedTable: "correcciones_venta_entregada", ascending: false })
+    .limit(1, { referencedTable: "correcciones_venta_entregada" })
+    .order("fecha_creacion", { ascending: false })
+    .overrideTypes<PedidoListadoFila[], { merge: false }>();
 
   if (error) throw new Error("No fue posible cargar tus pedidos.");
-  return (data as unknown as PedidoListadoFila[] ?? []).map(mapPedidoListado);
+  return (data ?? []).map(mapPedidoListado);
 }
 
 export async function obtenerPedidoCuenta(id: string): Promise<PedidoCuentaDetalle | null> {
@@ -187,19 +195,18 @@ export async function obtenerPedidoCuenta(id: string): Promise<PedidoCuentaDetal
     .eq("cliente_id", cliente.id)
     .order("version", { referencedTable: "correcciones_venta_entregada", ascending: false })
     .limit(1, { referencedTable: "correcciones_venta_entregada" })
-    .maybeSingle();
+    .maybeSingle()
+    .overrideTypes<PedidoDetalleFila, { merge: false }>();
 
   if (error) throw new Error("No fue posible cargar el pedido.");
   if (!data) return null;
 
-  const fila = data as unknown as PedidoDetalleFila;
+  const fila = data;
   const ultimaCorreccion = fila.correcciones_venta_entregada?.[0];
-  const productosEntrega = ultimaCorreccion?.productos ?? fila.productos_entrega ?? [];
+  const productosEntrega = fila.estado === "entregado" ? (ultimaCorreccion ? ultimaCorreccion.productos : fila.productos_entrega) ?? [] : [];
   const cantidadesEntregadas = new Map(productosEntrega.map((item) => [item.item_pedido_id, item.cantidad_entregada]));
   return {
     ...mapPedidoListado(fila),
-    totalVentaDefinitiva: ultimaCorreccion?.total ?? fila.total_venta_definitiva,
-    regimenContable: fila.regimen_contable,
     metodosPagoPrevistos: fila.metodos_pago_previstos as MetodoPagoPrevisto[] | null,
     direccionSnapshot: fila.direccion_snapshot,
     comunaSnapshot: fila.comuna_snapshot,

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { leerEvidenciaIntentos } from "@/lib/admin/evidencia-intentos";
 import { leerIntentosPedidoAdmin } from "@/lib/admin/intentos-entrega";
 import { leerInstante } from "@/lib/operational-date";
 import { leerContextoEntrega, responsableObservacion } from "@/lib/admin/entrega-contexto";
@@ -196,14 +197,23 @@ export async function obtenerHistorialPedido(id: string, resultados?: Promise<Re
       ...lista(venta.productos).map((p) => `${texto(p.nombre_producto)}${p.nombre_presentacion ? ` · ${p.nombre_presentacion}` : ""} · Unidad: ${texto(p.unidad)} · Pedido: ${texto(p.cantidad_pedida)} · Preparado: ${texto(p.cantidad_preparada)} · Entregado: ${texto(p.cantidad_entregada)} · Importe definitivo: ${dinero(p.importe_definitivo)}`)], false, rolEntrega);
 
   // Lectura Fase 3: evidencia privada expuesta únicamente por RPC administrativa.
-  const { data: evidencia, error: errorEvidencia } = await leerIntentosPedidoAdmin(id);
+  const [{ data: evidencia, error: errorEvidencia }, vinculos] = await Promise.all([
+    leerIntentosPedidoAdmin(id),
+    leerEvidenciaIntentos(null, id).catch(error => {
+      fuenteNoDisponible("los vínculos históricos de cada intento", error);
+      return null;
+    }),
+  ]);
+  const vinculoPorId = new Map(vinculos?.map(intento => [intento.id, intento]));
   if (errorEvidencia) {
     fuenteNoDisponible("la evidencia de intentos y cierres", errorEvidencia);
   } else {
     for (const intento of lista(registro(evidencia).intentos)) {
+      const vinculo = typeof intento.id === "string" ? vinculoPorId.get(intento.id) : undefined;
       agregar(`intento-fallido-${intento.id}`, intento.fecha, "Intento fallido · No entregado", intento.actor,
         [`Motivo: ${texto(intento.motivo)}`, ...(intento.observaciones ? [`Observaciones: ${intento.observaciones}`] : []),
-          `Versión operativa: ${texto(intento.version)}`, "Este intento no constituye una entrega ni reconoce una venta o deuda."], false,
+          `Jornada original: ${texto(vinculo?.jornada)}`, `Ruta: ${texto(vinculo?.ruta)}`,
+          `Salida: ${texto(vinculo?.clave_salida)}`, `Versión operativa: ${texto(intento.version)}`, "Este intento no constituye una entrega ni reconoce una venta o deuda."], false,
         lista(registro(preparacion.data).historial).some(h => h.version === intento.version &&
           h.actor_id === intento.actor && registro(h.valores_nuevos).origen === "sin_stock_pre_despacho")
           ? "admin" : rolResponsable(intento.rol_actor));

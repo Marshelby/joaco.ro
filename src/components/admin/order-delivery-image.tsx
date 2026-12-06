@@ -84,6 +84,10 @@ function crearPng(guia: Guia, conPrecios: boolean): Promise<Blob> {
     if (producto.presentacion) {
       altoNombre += texto(producto.presentacion, margen, top + altoNombre, anchoNombre, 16, 450, secundario);
     }
+    if (producto.promocion) {
+      altoNombre += texto(producto.promocion.nombre, margen, top + altoNombre, anchoNombre, 16, 450, secundario);
+      if (conPrecios) altoNombre += texto(`Pactado: ${formatCLP(producto.promocion.asignacion)}`, margen, top + altoNombre, anchoNombre, 16, 450, secundario);
+    }
     const valores = [producto.solicitada, producto.entregada];
     if (desglose) valores.push(producto.importe == null ? "Sin registro" : formatCLP(producto.importe));
     const altos = valores.map((valor, i) => texto(valor, columnas[i + 1], top, columnas[i + 2] - columnas[i + 1] - 8, 17, 550, oscuro));

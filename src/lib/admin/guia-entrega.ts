@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { presentarResultadoEntrega } from "@/components/admin/delivery-result";
+import { indexarProductosEntrega } from "@/lib/admin/resultado-entrega";
 import type { ResumenContablePedido } from "@/lib/admin/pedido-contabilidad";
 import type { PedidoAdminDetalle, PedidoAdminListado } from "@/lib/admin/pedidos";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
@@ -24,7 +25,13 @@ export function prepararGuiaEntrega(
   const total = contabilidad?.importe_definitivo ?? entregaRegistrada?.definitivo ?? null;
   // Las líneas y el total del resultado salen del mismo snapshot vigente.
   const coincidenImportes = total != null && total === entregaRegistrada?.definitivo;
-  const productosRegistrados = new Map(entregaRegistrada?.productos.map(producto => [producto.item_pedido_id, producto]));
+  const productosRegistrados = indexarProductosEntrega(entregaRegistrada?.productos);
+
+  const promocionPorItem = new Map(pedido.productosComerciales.promociones.flatMap((grupo, indice) =>
+    grupo.componentes.map(item => [item.id, {
+      nombre: `Promoción ${indice + 1} · ${grupo.nombre}`,
+      asignacion: item.totalLinea,
+    }] as const)));
 
   return {
     numero: pedido.numeroPedido,
@@ -39,7 +46,8 @@ export function prepararGuiaEntrega(
       return {
         nombre: producto.nombre_producto,
         presentacion: producto.nombre_presentacion,
-        solicitada: formatear(producto.cantidad_pedida),
+        promocion: promocionPorItem.get(producto.item_pedido_id),
+        solicitada: formatear(registro?.cantidad_pedida),
         entregada: formatear(registro?.cantidad_entregada),
         importe: coincidenImportes ? registro?.importe_definitivo ?? null : null,
       };

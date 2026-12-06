@@ -3,8 +3,9 @@ export type LineaCorreccion = {
   unidad: string; modo_cantidad: string | null; cantidad_pedida: number;
   cantidad_preparada: number; cantidad_entregada: number; importe_definitivo: number;
   precio_final_unitario_referencia: number;
+  pedido_promocion_id?: string;
 };
-export type SnapshotVenta = { productos: LineaCorreccion[]; total: number; costo_entrega: number; descuento: number };
+export type SnapshotVenta = { productos: LineaCorreccion[]; total: number; subtotal?: number; costo_entrega: number; descuento: number };
 export type SnapshotPago = {
   pago: { id: string; cliente_id: string; monto: number; metodo_pago: string; referencia: string | null; estado: string };
   aplicaciones: { id: string; pedido_id: string; monto_aplicado: number; activa: boolean }[];

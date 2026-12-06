@@ -28,6 +28,18 @@ export type ResultadoEntrega = {
   total_cobrado: number | null;
 };
 
+export function indexarProductosEntrega(productos: readonly Producto[] | null | undefined) {
+  const porItem = new Map<string, Producto>();
+  if (!Array.isArray(productos)) return porItem;
+  for (const producto of productos) {
+    if (typeof producto?.item_pedido_id !== "string" || porItem.has(producto.item_pedido_id)) {
+      return new Map<string, Producto>();
+    }
+    porItem.set(producto.item_pedido_id, producto);
+  }
+  return porItem;
+}
+
 type ResultadoEntregaRpc = Omit<ResultadoEntrega, "repartidor">;
 
 export async function obtenerResultadosEntrega(ids: string[]): Promise<Record<string, ResultadoEntrega>> {

@@ -11,7 +11,8 @@ export type ProductoCompraDia = {
   modo: string; requerida: number; revision: string; asignada: number | null;
   precio: number | null; version: number; actualizado: string | null;
   compras?: CompraDia[]; comprada?: number; costo_total?: number | null;
-  venta?: number; venta_reconocida?: number | null; sin_desglose?: number;
+  pendiente_reprogramacion?: boolean;
+  venta?: number; venta_reconocida?: number | null; sin_desglose?: number; cantidad_entregada?: number | null;
 };
 const numero = (n: number) => new Intl.NumberFormat("es-CL", { maximumFractionDigits: 3 }).format(n);
 const tonoCompra = {
@@ -73,9 +74,10 @@ export function DayPurchaseRow({ producto: p, fecha, proveedores }: { producto: 
         <dt>{titulo}</dt><dd className="mt-0.5 font-semibold tabular-nums">{valor}</dd>
       </div>)}
     </dl>
-    {p.precio !== null && <p className="text-xs">Precio de compra{multiple ? " promedio" : ""}: ${numero(p.precio)} CLP por {unidad} · <span className={`${importeJornada} ${tonoJornada.informativo}`}>Costo total: ${numero(p.costo_total ?? comprada * p.precio)} CLP</span></p>}
+    {p.precio !== null && <p className="text-xs">Precio de compra{multiple ? " promedio" : ""}: ${numero(p.precio)} CLP por {unidad} · <span className={`${importeJornada} ${tonoJornada.informativo}`}>Gasto de adquisición registrado: ${numero(p.costo_total ?? comprada * p.precio)} CLP</span></p>}
+    {p.precio === null && p.costo_total != null && <p className="text-xs">Gasto de adquisición registrado: ${numero(p.costo_total)} CLP</p>}
     {p.precio === null && <p className={`${bloqueJornada} text-xs ${comprada > 0 ? tonoJornada.pendiente : tonoJornada.informativo}`}>{comprada > 0 ? "Precio pendiente de revisión de unidad o presentación." : "Sin compra registrada."}</p>}
-    {p.requiere_ajuste && <p role="status" className={`${bloqueJornada} text-xs ${tonoJornada.pendiente}`}>La demanda cambió. Revisa las compras históricas; solo consideramos hasta {formato(p.requerida)} para la utilidad. No se modificaron las compras.</p>}
+    {p.requiere_ajuste && <p role="status" className={`${bloqueJornada} text-xs ${tonoJornada.pendiente}`}>La demanda cambió. Revisa las compras registradas en esta jornada y su cobertura de la demanda actual.</p>}
     {!verificable && <p className={`${bloqueJornada} text-xs ${tonoJornada.informativo}`}>Unidad o presentación histórica sin verificar. Registro bloqueado.</p>}
     {p.compras && <ul className="space-y-1 text-xs">{p.compras.map(c => (
       <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2">

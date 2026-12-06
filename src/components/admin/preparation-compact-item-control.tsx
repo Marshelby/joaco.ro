@@ -3,24 +3,18 @@
 import { createContext, useContext, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { guardarAvancePreparacion } from "@/app/(admin)/admin/rutas/preparacion-actions";
-import { KG_QUANTITY_INPUT_STEP, KG_QUANTITY_STEP, hasQuantityPrecision, roundQuantity } from "@/lib/cart-quantity";
+import { KG_QUANTITY_INPUT_STEP, KG_QUANTITY_STEP, roundQuantity } from "@/lib/cart-quantity";
 import { formatCLP } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 import { resolverModoCantidadPreparacion } from "@/lib/order-preparation";
+import { prorratearAsignacionPromocional } from "@/lib/admin/pedido-promociones-historicas";
 import type { ItemPreparacionPedidoAdmin } from "@/lib/admin/pedidos";
 
 function importePromocional(item: ItemPreparacionPedidoAdmin, cantidad: number) {
-  if (!item.referencia || !hasQuantityPrecision(cantidad) || cantidad < 0 || cantidad > item.cantidad ||
-      (!Number.isInteger(cantidad) && item.modoCantidadSnapshot !== "kg_fraccionable")) return null;
-
-  // numeric(12,3) permite recuperar las milésimas sin perder un entero.
-  // El prorrateo de Fase 05 usa división entera con los empates hacia arriba.
-  const solicitada = BigInt(Math.round(item.cantidad * 1000));
-  const preparada = BigInt(Math.round(cantidad * 1000));
-  const asignado = BigInt(item.referencia.totalAsignado);
-  const dos = BigInt(2);
-  return (dos * preparada * asignado + solicitada) / (dos * solicitada);
+  return item.referencia
+    ? prorratearAsignacionPromocional(item.referencia.totalAsignado, item.cantidad, cantidad, item.modoCantidadSnapshot === "kg_fraccionable")
+    : null;
 }
 
 function useGuardadoPedido() {

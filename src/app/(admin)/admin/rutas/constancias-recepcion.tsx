@@ -1,5 +1,5 @@
 import { leerPorIds, type PedidoEntregaAdmin } from "@/lib/admin/pedidos";
-import type { ResultadoEntrega } from "@/lib/admin/resultado-entrega";
+import { indexarProductosEntrega, type ResultadoEntrega } from "@/lib/admin/resultado-entrega";
 import { exigirSesionAdmin } from "@/lib/admin/sesion";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 import { formatCLP } from "@/lib/formatters";
@@ -23,11 +23,16 @@ function prepararConstancia(pedido: PedidoEntregaAdmin, respaldo?: Venta | null)
   const venta = pedido.resultadoEntrega
     ? { total: pedido.resultadoEntrega.definitivo, productos: pedido.resultadoEntrega.productos }
     : respaldo;
-  const entregas = new Map(Array.isArray(venta?.productos) ? venta.productos.map(item => [item.item_pedido_id, item]) : []);
+  const entregas = indexarProductosEntrega(venta?.productos);
   const salidas = new Map(pedido.contextoEntrega.salida?.map(item => [item.item_pedido_id, item]));
   const cierreHistorico = !entregado && pedido.subtotalFinal !== null && pedido.totalFinal !== null;
   const importes: number[] = [];
-  const productos = pedido.items.map(item => {
+  const grupos = pedido.productosPreparacion?.promociones ?? [];
+  const porGrupo = new Map(grupos.map((grupo, indice) => [grupo.id, { grupo, indice }]));
+  const items = pedido.productosPreparacion
+    ? [...pedido.productosPreparacion.normales, ...grupos.flatMap(grupo => grupo.componentes)]
+    : pedido.items;
+  const productos = items.map(item => {
     const preparada = item.confirmadoExplicito ? item.cantidadPreparada : null;
     const salida = salidas.get(item.id);
     const entrega = entregas.get(item.id);
@@ -42,16 +47,20 @@ function prepararConstancia(pedido: PedidoEntregaAdmin, respaldo?: Venta | null)
     if (importe !== null) importes.push(importe);
     const formatoCantidad = (valor: number) =>
       formatearCantidadPreparacionEntrega(valor, item.nombrePresentacion, item.unidad, item.modoCantidadSnapshot);
+    const promocion = item.referencia && porGrupo.get(item.referencia.grupoId);
     const acuerdoPorLinea = item.totalFinalAdministrativo != null || entrega?.total_final_administrativo != null;
     return {
       nombre: item.nombreProducto,
       presentacion: item.nombrePresentacion,
-      cantidad: formatoCantidad(preparada ?? item.cantidad),
-      fuente: preparada === null ? "Pedido original" : "Preparación confirmada",
+      promocion: promocion ? `Promoción ${promocion.indice + 1} · ${promocion.grupo.nombre}` : undefined,
+      asignacion: item.referencia ? formatCLP(BigInt(item.referencia.totalAsignado)) : undefined,
+      cantidad: entregado ? cantidadValida ? formatoCantidad(cantidad) : "Pendiente"
+        : formatoCantidad(salida?.cantidad_preparada ?? preparada ?? item.cantidad),
+      fuente: entregado ? "Cantidad entregada" : salida || preparada !== null ? "Preparación confirmada" : "Pedido original",
       conPrecios: {
         cantidad: cantidadValida ? formatoCantidad(cantidad) : "Pendiente",
         fuente: entregado ? "Cantidad entregada" : confirmada ? "Preparación confirmada" : "Pedido original",
-        precioUnitario: acuerdoPorLinea ? "Acuerdo por línea" : dinero(monto(entrega?.precio_final_unitario_referencia ?? item.precioUnitarioHistorico)),
+        precioUnitario: item.referencia ? "Según asignación" : acuerdoPorLinea ? "Acuerdo por línea" : dinero(monto(entrega?.precio_final_unitario_referencia ?? item.precioUnitarioHistorico)),
         importe: dinero(importe),
       },
     };
@@ -88,7 +97,7 @@ function prepararConstancia(pedido: PedidoEntregaAdmin, respaldo?: Venta | null)
 
 export async function ConstanciasRecepcion({ fecha, pedidos }: { fecha: string; pedidos: readonly PedidoEntregaAdmin[] }) {
   const fechaProgramada = formatearFechaCalendario(fecha, { dateStyle: "long" });
-  const faltantes = pedidos.filter(pedido => pedido.estado === "entregado" && !pedido.resultadoEntrega);
+  const faltantes = pedidos.filter(pedido => pedido.estado === "entregado" && !pedido.resultadoEntrega && !pedido.productosPreparacion);
   const ventas = new Map<string, Venta | null>();
   if (faltantes.length) {
     const db = await exigirSesionAdmin();
@@ -96,13 +105,14 @@ export async function ConstanciasRecepcion({ fecha, pedidos }: { fecha: string; 
       .select("id,venta:venta_definitiva_snapshot,correcciones_venta_entregada(venta:nuevos)")
       .eq("fecha_entrega", fecha).eq("estado", "entregado").in("id", lote).order("id")
       .order("version", { referencedTable: "correcciones_venta_entregada", ascending: false })
-      .limit(1, { referencedTable: "correcciones_venta_entregada" }).range(desde, hasta)).catch(() => null);
-    for (const fila of (resultado?.data ?? []) as unknown as VentaPedido[]) {
+      .limit(1, { referencedTable: "correcciones_venta_entregada" }).range(desde, hasta)
+      .overrideTypes<VentaPedido[], { merge: false }>()).catch(() => null);
+    for (const fila of resultado?.data ?? []) {
       if (!Array.isArray(fila.correcciones_venta_entregada)) continue;
       const correccion = fila.correcciones_venta_entregada[0];
       ventas.set(fila.id, correccion ? correccion.venta : fila.venta);
     }
   }
   return <ConstanciasRecepcionDialog fecha={fecha} fechaProgramada={fechaProgramada}
-    pedidos={pedidos.map(pedido => prepararConstancia(pedido, ventas.get(pedido.id)))} />;
+    pedidos={pedidos.filter(pedido => pedido.estado !== "entrega_fallida").map(pedido => prepararConstancia(pedido, ventas.get(pedido.id)))} />;
 }

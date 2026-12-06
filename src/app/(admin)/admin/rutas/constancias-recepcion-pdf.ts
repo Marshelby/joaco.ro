@@ -8,6 +8,8 @@ export type PedidoConstancia = {
   productos: readonly (CantidadConstancia & {
     nombre: string;
     presentacion: string | null;
+    promocion?: string;
+    asignacion?: string;
     conPrecios: CantidadConstancia & { precioUnitario: string; importe: string };
   })[];
   resumen: readonly (readonly [string, string])[];
@@ -222,7 +224,12 @@ export async function generarPdfConstancias(pedidos: readonly PedidoConstancia[]
       const { cantidad, fuente } = cantidades[indice];
       const preparada = fuente === "Preparación confirmada";
       const celdas = [
-        celda(producto.nombre, 0, true),
+        [
+          ...celda(producto.nombre, 0, true),
+          ...(producto.presentacion ? celda(producto.presentacion, 0) : []),
+          ...(producto.promocion ? celda(producto.promocion, 0) : []),
+          ...(conPrecios && producto.asignacion ? celda(`Pactado: ${producto.asignacion}`, 0) : []),
+        ],
         celda(preparada ? `* ${cantidad}` : cantidad, 1, true),
       ];
       if (!preparada && fuente !== "Pedido original" && fuente !== "Cantidad entregada") {

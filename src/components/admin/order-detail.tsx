@@ -1,3 +1,5 @@
+import { DeliveryAttemptHistory } from "@/components/admin/delivery-attempt-history";
+import { crearClienteSupabaseServidor } from "@/lib/supabase/server";
 import { bloqueJornada, cuadriculaDetalleJornada, encabezadoProductoJornada, importeJornada, presentacionProductoJornada, tonoJornada } from "@/components/admin/jornada-colores";
 import { obtenerUltimoFalloEntrega } from "@/lib/admin/intentos-entrega";
 import { DeliveryResult, DeliveryResultDetails, esResultadoEntrega, presentarResultadoEntrega, productoSolicitado } from "@/components/admin/delivery-result";
@@ -22,7 +24,7 @@ import { OrderIdentity } from "@/components/admin/order-identity";
 import { OrderDeliveryImage } from "@/components/admin/order-delivery-image";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
-import { formatearCantidadPedido, obtenerEtiquetaCanalPedido, obtenerPedidoAdmin } from "@/lib/admin/pedidos";
+import { formatearCantidadPedido, obtenerEtiquetaCanalPedido, obtenerPedidoAdmin, obtenerPreparacionItems } from "@/lib/admin/pedidos";
 import { formatFechaEntregaLarga } from "@/lib/delivery-date";
 import { formatCLP, formatDateTimeCL } from "@/lib/formatters";
 import { prepararGuiaEntrega } from "@/lib/admin/guia-entrega";
@@ -38,16 +40,24 @@ import { OrderAccountingSection } from "@/components/admin/order-accounting-sect
 import { ChevronDown, ExternalLink } from "lucide-react";
 
 export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, aceptarEditable = false }: { id: string; modal?: boolean; vistaRuta?: boolean; aceptarEditable?: boolean }) {
-  const [pedido, identidad] = await Promise.all([obtenerPedidoAdmin(id, !vistaRuta), obtenerIdentidadActual()]);
+  const [pedido, identidad] = await Promise.all([obtenerPedidoAdmin(id, true), obtenerIdentidadActual()]);
   if (!pedido) notFound();
   const { normales, promociones } = pedido.productosComerciales;
   const ahorroPromocional = promociones.reduce((total, promocion) => total + promocion.ahorro, BigInt(0));
   const resultadosEntrega = obtenerResultadosEntrega(pedido.estado === "entregado" ? [id] : []);
-  const [contextoEntrega, contabilidad, historial, resultados, fallo] = await Promise.all([
-    obtenerContextoEntrega(id, resultadosEntrega), obtenerResumenContablePedido(id), obtenerHistorialPedido(id, resultadosEntrega),
+  const [contextoEntrega, contabilidad, historial, resultados, fallo, preparacion] = await Promise.all([
+    obtenerContextoEntrega(id, resultadosEntrega, pedido.fechaEntrega, pedido.estado), obtenerResumenContablePedido(id), obtenerHistorialPedido(id, resultadosEntrega),
     resultadosEntrega,
     pedido.estado === "entrega_fallida" ? obtenerUltimoFalloEntrega(id) : null,
+    vistaRuta && promociones.length && !esResultadoEntrega(pedido.estado)
+      ? crearClienteSupabaseServidor().then(db => obtenerPreparacionItems(db, promociones.flatMap(grupo => grupo.componentes.map(item => item.id))))
+      : null,
   ]);
+  const cantidades = preparacion ? new Map(promociones.flatMap(grupo => grupo.componentes.map(item => {
+    const enviado = contextoEntrega.salida?.find(linea => linea.item_pedido_id === item.id)?.cantidad_preparada ?? null;
+    const preparada = preparacion.get(item.id)?.cantidad_preparada;
+    return [item.id, { enviada: enviado, preparada: enviado ?? (preparada == null ? null : Number(preparada)) }] as const;
+  }))) : undefined;
 
   const resultado = esResultadoEntrega(pedido.estado) ? presentarResultadoEntrega(pedido.estado, pedido.total, resultados[id],
     pedido.items.map(item => productoSolicitado(item.id, item.nombreProductoSnapshot, item.nombrePresentacionSnapshot, item.unidadSnapshot, item.cantidad, item.totalLinea)),
@@ -122,7 +132,10 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
       {pedido.estado === "cancelado" ? <p className="text-sm text-muted-foreground">Pedido cancelado. Consulta el historial para revisar el motivo y el tratamiento de pagos y créditos; la cancelación no realiza devoluciones automáticas.</p> : null}
 
       {resultado && <DeliveryResult vistaRuta={vistaRuta} tipo={resultado.tipo}>
-        <DeliveryResultDetails vistaRuta={vistaRuta} datos={resultado} contexto={contextoEntrega} fallo={fallo} responsableHistorico={entregaAuditada?.actorNombre} ocultarOriginal />
+        <DeliveryResultDetails vistaRuta={vistaRuta} datos={resultado} contexto={contextoEntrega} fallo={fallo} responsableHistorico={entregaAuditada?.actorNombre}
+          promociones={promociones}
+          cantidadesPreparadas={cantidades && new Map([...cantidades].map(([id, cantidad]) => [id, cantidad.preparada] as const))}
+          ocultarOriginal />
       </DeliveryResult>}
       <OrderAccountingSection>
         <div className="mt-2 grid gap-2 text-xs leading-snug tabular-nums sm:grid-cols-2 [&_dd]:mt-0.5 [&_dd]:text-sm [&_dd]:font-semibold [&_dt]:font-medium">
@@ -145,6 +158,7 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
         {contabilidad?.regimen === "legado" ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Pedido histórico: el saldo sigue el régimen contable legado; no se reconstruye una venta definitiva sin snapshot.</p> : null}
         {!contabilidad ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Resumen no disponible: requiere instalar el SQL manual de resumen contable.</p> : null}
       </OrderAccountingSection>
+      <DeliveryAttemptHistory pedidoId={id} />
       {!resultado && <DeliveryObservation contexto={contextoEntrega} />}
       {pedido.estado === "entregado" ? <AdministrativeCorrection tipo="venta" id={pedido.id} vistaRuta={vistaRuta} /> : null}
 
@@ -180,7 +194,7 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
       </div>
       <div className={vistaRuta ? "grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]" : "grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"}>
         <section className={tarjeta}>
-          {vistaRuta
+          {vistaRuta && !promociones.length
             ? <><h2 className="text-sm font-semibold tracking-tight text-foreground">Productos</h2>{lineasNormales}</>
             : <details open className="group/productos">
                 <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -189,7 +203,7 @@ export async function AdminOrderDetail({ id, modal = false, vistaRuta = false, a
                 </summary>
                 {lineasNormales}
                 {promociones.length > 0 && <ul className="mt-2 space-y-2">
-                  {promociones.map((promocion) => <li key={promocion.id}><OrderHistoricalPromotion promocion={promocion} /></li>)}
+                  {promociones.map(promocion => <li key={promocion.id}><OrderHistoricalPromotion promocion={promocion} cantidades={cantidades} /></li>)}
                 </ul>}
               </details>}
         </section>

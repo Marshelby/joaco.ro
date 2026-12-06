@@ -19,8 +19,9 @@ export function OrderDetail({ order, modal = false }: { order: PedidoCuentaDetal
   const mapsUrl = getGoogleMapsLocationUrl(order.latitudEntrega, order.longitudEntrega);
   const pagoPrevisto = formatearMetodosPagoPrevistos(order.metodosPagoPrevistos) ?? "No registrado";
 
-  const total = order.totalVentaDefinitiva ?? order.totalFinal ?? order.total;
-  const etiquetaTotal = order.totalVentaDefinitiva !== null
+  const entregaDefinitiva = order.estado === "entregado" && order.regimenContable === "entrega_v1";
+  const total = entregaDefinitiva ? order.totalVentaDefinitiva : order.totalVentaDefinitiva ?? order.totalFinal ?? order.total;
+  const etiquetaTotal = entregaDefinitiva || order.totalVentaDefinitiva !== null
     || (order.regimenContable === "legado" && order.totalFinal !== null)
     ? "Total final"
     : order.regimenContable === "entrega_v1" ? "Total provisional" : "Total del pedido";
@@ -62,7 +63,7 @@ export function OrderDetail({ order, modal = false }: { order: PedidoCuentaDetal
         <aside className="min-w-0 space-y-5">
           <section aria-label="Resumen del pedido" className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
             <dl className="grid gap-4 text-sm">
-              <div><dt className="text-muted-foreground">{etiquetaTotal}</dt><dd className="mt-1 text-lg font-semibold text-foreground tabular-nums">{formatCLP(total)}</dd></div>
+              <div><dt className="text-muted-foreground">{etiquetaTotal}</dt><dd className="mt-1 text-lg font-semibold text-foreground tabular-nums">{total === null ? "Sin registro" : formatCLP(total)}</dd></div>
               {order.fechaEntrega ? <div><dt className="text-muted-foreground">Entrega programada</dt><dd className="mt-1 font-medium text-foreground">{formatFechaEntregaLarga(order.fechaEntrega)}</dd></div> : null}
               <div className="min-w-0"><dt className="text-muted-foreground">Pago previsto</dt><dd className="mt-1 font-medium text-foreground">{pagoPrevisto}</dd></div>
             </dl>

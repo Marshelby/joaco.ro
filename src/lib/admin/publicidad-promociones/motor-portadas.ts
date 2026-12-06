@@ -31,8 +31,8 @@ export async function cargarFondoPortada(
   signal: AbortSignal,
 ) {
   const { data, error } = await supabase.storage.from("plantillas-promociones")
-    .download(`PORTADAS/${plantilla}.webp`, {}, {
-      cache: "no-store", redirect: "error",
+    .download(`PORTADAS/${plantilla}.webp`, undefined, {
+      cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     }).asStream();
   if (error || !data) throw new ErrorPublicidad("No se pudo leer la plantilla privada en PORTADAS.");

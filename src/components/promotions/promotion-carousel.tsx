@@ -87,11 +87,12 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
   function startGesture(event: PointerEvent<HTMLDivElement>) {
     if (event.pointerType !== "touch" || !event.isPrimary) return;
 
+    const { target } = event;
     gesture.current = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      canSwipe: !(event.target as Element).closest("summary, button"),
+      canSwipe: target instanceof Element && !target.closest("summary, button"),
     };
     setTouching(true);
   }
@@ -131,7 +132,8 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
       }}
       onKeyDown={(event) => {
         setFocused(true);
-        if (expanded || (event.target as Element).closest("details") || event.altKey
+        const { target } = event;
+        if (expanded || (target instanceof Element && target.closest("details")) || event.altKey
           || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();

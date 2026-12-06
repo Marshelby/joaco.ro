@@ -9,8 +9,10 @@ const endpoint = "/api/admin/promociones/portada";
 async function generar(url: string, signal: AbortSignal) {
   const respuesta = await fetch(url, { method: "POST", signal, redirect: "error" });
   if (!respuesta.ok || respuesta.headers.get("Content-Type") !== "image/webp") {
-    const error = await respuesta.json().catch(() => null);
-    throw new Error(error?.mensaje ?? "No se pudo generar la portada.");
+    const error: unknown = await respuesta.json().catch(() => null);
+    const mensaje = typeof error === "object" && error !== null &&
+      "mensaje" in error && typeof error.mensaje === "string" ? error.mensaje : null;
+    throw new Error(mensaje ?? "No se pudo generar la portada.");
   }
   return {
     imagen: await respuesta.blob(),

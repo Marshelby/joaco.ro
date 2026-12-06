@@ -11,8 +11,20 @@ function configuracion() {
 export async function crearClienteSupabaseServidor({ sinCache = false } = {}) {
   const almacenCookies = await cookies();
   const { url, key } = configuracion();
+  const prefijoPortadas = new URL("/storage/v1/object/plantillas-promociones/PORTADAS/", url).href;
   return createServerClient(url, key, {
-    global: sinCache ? { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) } : undefined,
+    global: sinCache ? {
+      fetch: (input, init) => {
+        // Storage pasa la URL del objeto como string y no expone redirect en download.
+        const esDescargaPortada = init?.method === "GET" &&
+          typeof input === "string" && input.startsWith(prefijoPortadas);
+        return fetch(input, {
+          ...init,
+          cache: "no-store",
+          redirect: esDescargaPortada ? "error" : init?.redirect,
+        });
+      },
+    } : undefined,
     cookies: {
       getAll: () => almacenCookies.getAll(),
       setAll: (cookiesParaGuardar) => {

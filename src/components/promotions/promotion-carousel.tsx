@@ -35,9 +35,22 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setReducedMotion(preference.matches);
     update();
-    setExpanded(Boolean(viewport.current?.querySelector("details[open]")));
     preference.addEventListener("change", update);
     return () => preference.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    const container = viewport.current;
+    if (!container) return;
+
+    const updateExpanded = () => setExpanded(Boolean(container.querySelector("details[open]")));
+    const handleToggle = (event: Event) => {
+      if (event.target instanceof HTMLDetailsElement) updateExpanded();
+    };
+
+    container.addEventListener("toggle", handleToggle, true);
+    updateExpanded();
+    return () => container.removeEventListener("toggle", handleToggle, true);
   }, []);
 
   useEffect(() => {
@@ -132,9 +145,6 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
           ref={viewport}
           className={styles.viewport}
           data-direction={position.direction === 1 ? "forward" : "backward"}
-          onToggleCapture={(event) => {
-            if (event.target instanceof HTMLDetailsElement) setExpanded(event.target.open);
-          }}
           onPointerDown={startGesture}
           onPointerUp={finishGesture}
           onPointerCancel={finishGesture}

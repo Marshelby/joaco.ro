@@ -1,6 +1,7 @@
 import { ChevronDown, ShoppingCart } from "lucide-react";
 import { useId } from "react";
 
+import { PromotionCover } from "@/components/promotions/promotion-cover";
 import { PromotionPhoto } from "@/components/promotions/promotion-photo";
 import { formatCLP } from "@/lib/formatters";
 import type { StorefrontPromotion } from "@/lib/storefront-promotions";
@@ -40,6 +41,34 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
   const additionalCount = components.length - photos.length;
   const Heading = featured ? "h3" : "h2";
 
+  const gallery = (
+    <div className={cn(
+      "relative grid h-52 gap-1.5 bg-linear-to-br from-primary/10 to-secondary p-3 sm:h-64 sm:p-4",
+      featured && "md:h-auto md:min-h-96 md:max-h-[30rem]",
+      photos.length === 2 && "grid-cols-2",
+      photos.length === 3 && "grid-cols-3",
+      photos.length >= 4 && "grid-cols-2 grid-rows-2",
+    )}>
+      {photos.map((component, position) => (
+        <div key={position} className="relative min-h-0 min-w-0 overflow-hidden rounded-xl bg-white">
+          <PromotionPhoto
+            src={component.imagen}
+            sizes={photos.length === 1
+              ? "(min-width: 768px) 50vw, 100vw"
+              : photos.length === 3
+                ? "(min-width: 768px) 17vw, 33vw"
+                : "(min-width: 768px) 25vw, 50vw"}
+          />
+        </div>
+      ))}
+      {additionalCount > 0 && (
+        <span aria-hidden="true" className="pointer-events-none absolute right-5 bottom-5 rounded-full bg-primary px-3 py-1 text-sm font-semibold text-primary-foreground shadow-sm">
+          +{additionalCount}
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <article
       aria-labelledby={titleId}
@@ -48,31 +77,9 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
         featured && "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]",
       )}
     >
-      <div className={cn(
-        "relative grid h-52 gap-1.5 bg-linear-to-br from-primary/10 to-secondary p-3 sm:h-64 sm:p-4",
-        featured && "md:h-auto md:min-h-96 md:max-h-[30rem]",
-        photos.length === 2 && "grid-cols-2",
-        photos.length === 3 && "grid-cols-3",
-        photos.length >= 4 && "grid-cols-2 grid-rows-2",
-      )}>
-        {photos.map((component, position) => (
-          <div key={position} className="relative min-h-0 min-w-0 overflow-hidden rounded-xl bg-white">
-            <PromotionPhoto
-              src={component.imagen}
-              sizes={photos.length === 1
-                ? "(min-width: 768px) 50vw, 100vw"
-                : photos.length === 3
-                  ? "(min-width: 768px) 17vw, 33vw"
-                  : "(min-width: 768px) 25vw, 50vw"}
-            />
-          </div>
-        ))}
-        {additionalCount > 0 && (
-          <span aria-hidden="true" className="pointer-events-none absolute right-5 bottom-5 rounded-full bg-primary px-3 py-1 text-sm font-semibold text-primary-foreground shadow-sm">
-            +{additionalCount}
-          </span>
-        )}
-      </div>
+      {promotion.portada_publica
+        ? <PromotionCover key={promotion.portada_publica} id={promotion.portada_publica} fallback={gallery} />
+        : gallery}
 
       <div className="flex min-w-0 flex-col gap-4 p-4 sm:p-6">
         <div className="space-y-2">

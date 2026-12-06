@@ -1,0 +1,53 @@
+.viewport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: clip;
+  border-radius: 1rem;
+  touch-action: pan-y pinch-zoom;
+  --enter-from: 100%;
+  --leave-to: -100%;
+}
+
+.viewport[data-direction="backward"] {
+  --enter-from: -100%;
+  --leave-to: 100%;
+}
+
+/* Las tarjetas cerradas comparten una altura aunque cambie su contenido. */
+.slide {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+}
+
+.slide[data-state="initial"],
+.slide[data-state="entering"] {
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .slide[data-state="entering"] {
+    animation: enter 420ms ease-in-out;
+  }
+
+  .slide[data-state="leaving"] {
+    animation: leave 420ms ease-in-out;
+  }
+}
+
+@keyframes enter {
+  from { transform: translateX(var(--enter-from)); }
+  to { transform: translateX(0); }
+}
+
+@keyframes leave {
+  from {
+    visibility: visible;
+    transform: translateX(0);
+  }
+
+  to {
+    visibility: visible;
+    transform: translateX(var(--leave-to));
+  }
+}

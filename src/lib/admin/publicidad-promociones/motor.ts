@@ -11,6 +11,12 @@ import { ajustarTexto, type OpcionesTipograficas } from "./tipografia";
 
 type Linea = DetallePromocion["componentes"][number];
 type Configuracion = typeof composiciones[IdPlantilla];
+type ReglasProductos = Pick<Configuracion["reglas"],
+  "separacionX" | "separacionY" | "anchoMinimoFoto" | "altoMinimoFoto" | "ladoSuma" | "filasPorCantidad">;
+type ConfiguracionProductos = {
+  colores: Pick<Configuracion["colores"], "tinta" | "acento">;
+  reglas: ReglasProductos;
+};
 type Imagen = NonNullable<Awaited<ReturnType<typeof ajustarTexto>>>;
 type FilaEtiqueta = Imagen[];
 
@@ -30,7 +36,7 @@ function limpiar(valor: string) {
   return valor.normalize("NFC").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim();
 }
 
-function centrar(imagen: Imagen, caja: Caja): sharp.OverlayOptions {
+export function centrar(imagen: Imagen, caja: Caja): sharp.OverlayOptions {
   return {
     input: imagen.data,
     left: caja.x + Math.floor((caja.w - imagen.info.width) / 2),
@@ -38,7 +44,7 @@ function centrar(imagen: Imagen, caja: Caja): sharp.OverlayOptions {
   };
 }
 
-async function texto(caja: Caja, valor: string, max: number, min: number, color: string, opciones?: OpcionesTipograficas) {
+export async function texto(caja: Caja, valor: string, max: number, min: number, color: string, opciones?: OpcionesTipograficas) {
   const imagen = await ajustarTexto(valor, caja.w, caja.h, max, min, color, opciones);
   if (!imagen) throw new ErrorPublicidad(`Este texto no cabe con un tamaño legible en la plantilla: «${valor}».`);
   return centrar(imagen, caja);
@@ -91,7 +97,7 @@ function areaProductos(zona: Caja, inicioPrecios: number, reglas: Configuracion[
   return { ...zona, h: Math.min(zona.h, inicioPrecios - reglas.separacionPrecio - zona.y) };
 }
 
-function filasEquilibradas(cantidad: number, columnas: number) {
+export function filasEquilibradas(cantidad: number, columnas: number) {
   const filas = Math.ceil(cantidad / columnas);
   const base = Math.floor(cantidad / filas);
   return Array.from({ length: filas }, (_, i) => base + Number(i < cantidad % filas));
@@ -112,7 +118,7 @@ function distribuciones(cantidad: number, columnasMaximas: number): number[][] {
   }
 }
 
-function geometria(area: Caja, filas: number[], reglas: Configuracion["reglas"]) {
+function geometria(area: Caja, filas: number[], reglas: ReglasProductos) {
   const { separacionX, separacionY, anchoMinimoFoto, altoMinimoFoto } = reglas;
   const columnas = Math.max(...filas);
   const w = Math.floor((area.w - (columnas - 1) * separacionX) / columnas);
@@ -151,7 +157,7 @@ function quitarFormatoRedundante(nombre: string, formato: string) {
   return (sinPrefijo === nombre ? nombre.replace(sufijo, "") : sinPrefijo).trim() || nombre;
 }
 
-function textoComercial(linea: Linea) {
+export function textoComercial(linea: Linea) {
   const modo = linea.modo_cantidad_snapshot;
   const unidad = linea.unidad_snapshot.trim().toUpperCase();
   const cantidad = Number(linea.cantidad);
@@ -187,7 +193,7 @@ function altoFilaEtiqueta(fila: FilaEtiqueta) {
   return Math.max(...fila.map((imagen) => imagen.info.height));
 }
 
-function prepararEtiquetas(config: Configuracion) {
+export function prepararEtiquetas(config: ConfiguracionProductos) {
   const cache = new Map<string, Promise<FilaEtiqueta[] | null>>();
   const { colores, reglas } = config;
   return (producto: ReturnType<typeof textoComercial>, caja: Caja) => {
@@ -232,10 +238,10 @@ function prepararEtiquetas(config: Configuracion) {
   };
 }
 
-async function distribuirProductos(
+export async function distribuirProductos(
   productos: ReturnType<typeof textoComercial>[],
   area: Caja,
-  config: Configuracion,
+  config: ConfiguracionProductos,
   etiquetas: ReturnType<typeof prepararEtiquetas>,
   columnasMaximas: number,
   signal: AbortSignal,

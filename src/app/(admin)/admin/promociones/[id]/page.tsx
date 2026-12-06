@@ -6,10 +6,13 @@ import { PageHeader } from "@/components/shared/page-header";
 import { PromotionOrderLink } from "@/components/admin/order-draft-provider";
 import { ActionLink } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
-import { obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
+import { exigirSesionAdminPromociones, obtenerDetallePromocion, obtenerFotosComponentesPromocion } from "@/lib/admin/promociones";
 import { dineroPromocion, uuidPromocion } from "@/lib/admin/promociones-modelo";
+import { esPlantillaPortada } from "@/lib/admin/publicidad-promociones/portadas";
 import { rutaPublicidad } from "@/lib/admin/publicidad-promociones/opciones";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
+
+import { PortadaPublica } from "./portada-publica";
 
 import { EstadoPromocion } from "../estado-promocion";
 import { FotoProducto } from "../foto-producto";
@@ -36,6 +39,9 @@ export default async function DetallePromocionPage({ params, searchParams }: {
   const { activaId, version, componentes, historial, revision } = detalle;
   const fotos = await obtenerFotosComponentesPromocion(componentes.map((linea) => linea.producto_id));
   const activa = activaId !== null;
+  const portada = activaId
+    ? await (await exigirSesionAdminPromociones()).rpc("leer_seleccion_portada", { p_promocion: id })
+    : null;
   const versionEstado = activa ? historial.find((item) => item.id === activaId) : historial.find((item) => item.publicadaEn);
   const estadoVersion = version && version.id === activaId ? "Vigente" : version?.publicadaEn ? "Publicada" : "Borrador";
 
@@ -54,6 +60,11 @@ export default async function DetallePromocionPage({ params, searchParams }: {
       {consulta.publicada === "1" && version?.publicadaEn ? (
         <p role="status" className="rounded-lg border border-border bg-primary/10 px-4 py-3 text-sm">Versión {version.numero} publicada.</p>
       ) : null}
+
+      {activaId && (
+        <PortadaPublica key={activaId} id={id} version={activaId}
+          inicial={esPlantillaPortada(portada?.data) ? portada.data : null} errorLectura={Boolean(portada?.error)} />
+      )}
 
       <div className="grid items-start gap-4 xl:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <section className={`${panel} xl:col-start-2 xl:row-start-1`} aria-labelledby="precio-version">

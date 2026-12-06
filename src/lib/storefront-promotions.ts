@@ -19,6 +19,7 @@ type PromotionComponent = {
 };
 
 export type StorefrontPromotion = {
+  portada_publica?: string | null;
   nombre: string;
   descripcion: string | null;
   total_original_clp: string;

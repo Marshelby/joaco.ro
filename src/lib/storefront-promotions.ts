@@ -1,6 +1,7 @@
 import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
+import { cache } from "react";
 
 import { crearClienteSupabaseCatalogo } from "@/lib/supabase/storefront";
 
@@ -29,7 +30,7 @@ export type StorefrontPromotion = {
 };
 
 // null distingue un fallo de lectura de una consulta correcta sin ofertas.
-export async function getStorefrontPromotions(): Promise<StorefrontPromotion[] | null> {
+export const getStorefrontPromotions = cache(async (): Promise<StorefrontPromotion[] | null> => {
   try {
     const { data, error } = await crearClienteSupabaseCatalogo().rpc("listar_promociones_publicas", {}, { get: true });
     if (error || !Array.isArray(data)) {
@@ -42,4 +43,4 @@ export async function getStorefrontPromotions(): Promise<StorefrontPromotion[] |
     console.error("[storefront] Falló la lectura de promociones", { type: error instanceof Error ? error.name : "UnknownError" });
     return null;
   }
-}
+});

@@ -6,10 +6,10 @@ import { dineroPromocion, type DetallePromocion, type ResumenPrecio } from "@/li
 import type { exigirSesionAdminPromociones } from "@/lib/admin/promociones";
 
 import { cargarFotoPublicidad, leerImagenAcotada } from "./fotografias";
-import { centrar, distribuirProductos, prepararEtiquetas, texto, textoComercial } from "./motor";
+import { centrar, distribuirProductos, texto, textoComercial } from "./motor";
 import { ajustarTexto } from "./tipografia";
-import { ErrorPublicidad } from "./plantillas";
-import type { PlantillaPortada } from "./portadas";
+import { ErrorPublicidad, type Caja } from "./plantillas";
+import { maxComponentesPortada, type PlantillaPortada } from "./portadas";
 
 // Coordenadas en un lienzo 16:9 común, independiente del tamaño original.
 const ancho = 1600;
@@ -20,9 +20,9 @@ const inclinacionAhorro = -4;
 // La zona común reserva ambos laterales y el pie para las decoraciones.
 const productos = { x: 224, y: 306, w: 1152, h: 468 };
 const columnasMaximas = 4;
-const filasMaximas = 3;
 const separacionX = 48;
 const separacionY = 28;
+const verdeCantidad = "#103322";
 const transparente = { r: 0, g: 0, b: 0, alpha: 0 };
 
 export async function cargarFondoPortada(
@@ -123,6 +123,48 @@ async function componerAhorro(importe: string) {
   return centrar(rotada, ahorro);
 }
 
+async function prepararEtiquetaPortada(
+  producto: ReturnType<typeof textoComercial>, caja: Caja, lado: number, unaFila: boolean,
+) {
+  const anchoTexto = caja.w - 12;
+  // El distribuidor deja 8 px entre la foto y el texto, y 5 px entre ambas etiquetas.
+  const altoTexto = caja.h - lado - 8 - 5;
+  const cantidad = producto.detalle.replace(/ de$/u, "");
+  const maxCantidad = unaFila ? 92 : 78;
+  const maxNombre = unaFila ? 72 : 62;
+
+  for (const max of [maxCantidad, 36]) {
+    const detalle = await ajustarTexto(cantidad, anchoTexto, Math.floor(altoTexto * .53), max, 22,
+      verdeCantidad, { extragruesa: true });
+    if (!detalle) continue;
+    const nombre = await ajustarTexto(producto.etiqueta, anchoTexto, altoTexto - detalle.info.height,
+      maxNombre, 20, "#103822", { envolver: true });
+    if (nombre) return [[detalle], [nombre]];
+  }
+  return null;
+}
+
+async function componerRestantes(restantes: number, caja: Caja): Promise<sharp.OverlayOptions[]> {
+  const { w, h, x, y } = caja;
+  const fondo = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
+    <defs>
+      <linearGradient id="oro" x2="0%" y2="100%">
+        <stop stop-color="#ffe397"/>
+        <stop offset=".48" stop-color="#f6c654"/>
+        <stop offset="1" stop-color="#d99828"/>
+      </linearGradient>
+    </defs>
+    <rect x="3" y="6" width="${w - 6}" height="${h - 7}" rx="27" fill="#986424" opacity=".27"/>
+    <rect x="3" y="2" width="${w - 6}" height="${h - 8}" rx="27" fill="url(#oro)" stroke="#9a620e" stroke-width="2"/>
+    <rect x="7" y="6" width="${w - 14}" height="${h - 16}" rx="23" fill="none" stroke="#fff0ba"/>
+  </svg>`);
+  return [
+    { input: fondo, left: x, top: y },
+    await texto({ x: x + 16, y: y + 5, w: w - 32, h: h - 14 }, `Y ${restantes} más`, 49, 24,
+      verdeCantidad, { extragruesa: true }),
+  ];
+}
+
 export async function componerPortada(
   fondo: sharp.Sharp,
   componentes: DetallePromocion["componentes"],
@@ -130,10 +172,10 @@ export async function componerPortada(
   fotos: Map<string, string | null>,
   signal: AbortSignal,
 ) {
-  const cantidad = componentes.length;
-  if (!cantidad || cantidad > columnasMaximas * filasMaximas) {
-    throw new ErrorPublicidad("La portada admite hasta 12 componentes con un tamaño legible.");
-  }
+  const visibles = componentes.slice(0, maxComponentesPortada);
+  const cantidad = visibles.length;
+  if (!cantidad) throw new ErrorPublicidad("La portada requiere al menos un componente.");
+  const restantes = componentes.length - cantidad;
 
   const filas = Array.from({ length: Math.ceil(cantidad / columnasMaximas) }, (_, i) =>
     Math.min(columnasMaximas, cantidad - i * columnasMaximas));
@@ -141,8 +183,9 @@ export async function componerPortada(
   const anchoComposicion = Math.min(productos.w, columnas * 350 + (columnas - 1) * separacionX);
   const anchoCelda = Math.floor((anchoComposicion - (columnas - 1) * separacionX) / columnas);
   const altoFila = Math.floor((productos.h - (filas.length - 1) * separacionY) / filas.length);
-  const lado = Math.min(318, anchoCelda - 12, altoFila - 66);
-  const altoComposicion = filas.length === 1 ? lado + 84 : productos.h;
+  const unaFila = filas.length === 1;
+  const lado = Math.min(318, anchoCelda - 12, altoFila - (unaFila ? 150 : 115));
+  const altoComposicion = unaFila ? lado + 150 : productos.h;
   const zona = {
     x: productos.x + Math.floor((productos.w - anchoComposicion) / 2),
     w: anchoComposicion,
@@ -158,8 +201,8 @@ export async function componerPortada(
       filasPorCantidad: { [cantidad]: [filas] },
     },
   };
-  const plan = await distribuirProductos(componentes.map(textoComercial), zona, configuracion,
-    prepararEtiquetas(configuracion), columnasMaximas, signal);
+  const plan = await distribuirProductos(visibles.map(textoComercial), zona, configuracion,
+    (producto, caja) => prepararEtiquetaPortada(producto, caja, lado, unaFila), columnasMaximas, signal);
   if (!plan) throw new ErrorPublicidad("Los componentes o sus nombres no caben con un tamaño legible.");
 
   const capas = [
@@ -190,6 +233,14 @@ export async function componerPortada(
     const inicioFila = plan.productos[fila * columnasMaximas].foto.y;
     const caja = { x: ancho / 2 - 21, y: inicioFila - separacionY, w: 42, h: separacionY };
     capas.push(await texto(caja, "+", 34, 24, configuracion.colores.acento));
+  }
+  if (restantes > 0) {
+    // Con seis fotos, la columna exterior derecha de la segunda fila queda libre.
+    const ultimaFoto = plan.productos[cantidad - 1].foto;
+    const bordeDerechoFila = ultimaFoto.x + Math.ceil((ultimaFoto.w + anchoCelda) / 2);
+    const x = bordeDerechoFila + Math.floor(separacionX / 2);
+    const distintivo = { x, y: ultimaFoto.y + Math.floor((altoFila - 64) / 2), w: productos.x + productos.w - x, h: 64 };
+    capas.push(...await componerRestantes(restantes, distintivo));
   }
   signal.throwIfAborted();
   const webp = await fondo.resize(ancho, alto, ajusteFondo).composite(capas).timeout({ seconds: 5 })

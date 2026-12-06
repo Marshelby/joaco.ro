@@ -13,7 +13,10 @@ import { FadeIn } from "@/components/ui/fade-in";
 import { HomeLoadingSkeleton } from "@/components/feedback/home-loading-skeleton";
 import { HomePromotions } from "@/components/promotions/home-promotions";
 import { PromotionLoading } from "@/components/promotions/promotion-loading";
+import { PublicLink } from "@/components/navigation/public-navigation-feedback";
+import { ROUTES } from "@/config/routes";
 import { getStorefrontCategories, getStorefrontHomeSections, getStorefrontProducts } from "@/lib/storefront-catalog";
+import { getStorefrontPromotions } from "@/lib/storefront-promotions";
 
 export const metadata = { alternates: { canonical: "/" } };
 
@@ -22,12 +25,29 @@ export default function HomePage() {
     <Container className="space-y-12 py-4 sm:space-y-16 sm:py-8 lg:py-10">
       <FadeIn><B2bBanner /></FadeIn>
       <CatalogSearchForm mode="submit-only" variant="home" />
-      <FadeIn><B2bIntro /></FadeIn>
+      <FadeIn>
+        <B2bIntro promotionsAction={<Suspense fallback={null}><HomePromotionsAction /></Suspense>} />
+      </FadeIn>
       <Suspense fallback={<PromotionLoading featured />}><HomePromotions /></Suspense>
       <Suspense fallback={<HomeLoadingSkeleton />}>
         <HomeContent />
       </Suspense>
     </Container>
+  );
+}
+
+async function HomePromotionsAction() {
+  const promotions = await getStorefrontPromotions();
+  if (!promotions?.length) return null;
+
+  return (
+    <PublicLink
+      href={ROUTES.promotions}
+      prefetch={false}
+      className="inline-flex min-h-11 items-center rounded-lg border border-[#9a620e] bg-linear-to-b from-[#ffdc78] via-[#f2bb42] to-[#d69322] px-3 text-sm font-extrabold text-[#143321] shadow-[0_3px_8px_#9a620e55,inset_0_1px_0_#fff1bd] outline-none transition-[filter,transform] duration-[var(--motion-fast)] hover:brightness-105 active:translate-y-px focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-4"
+    >
+      Ver promociones
+    </PublicLink>
   );
 }
 

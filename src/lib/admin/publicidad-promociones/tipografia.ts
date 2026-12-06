@@ -8,6 +8,7 @@ import cobertura from "./fuentes/cobertura.json";
 
 export type OpcionesTipograficas = {
   negrita?: boolean;
+  extragruesa?: boolean;
   envolver?: boolean;
   tachado?: boolean;
   precio?: boolean;
@@ -30,7 +31,7 @@ function escapar(texto: string) {
 }
 
 export async function ajustarTexto(valor: string, ancho: number, alto: number, max: number, min: number, color: string, {
-  negrita = true, envolver = false, tachado = false, precio = false,
+  negrita = true, extragruesa = false, envolver = false, tachado = false, precio = false,
 }: OpcionesTipograficas = {}) {
   const normalizado = precio ? valor.normalize("NFC").replace(/[\u00a0\u202f]/gu, " ") : valor.normalize("NFC");
   const disponibles = negrita ? intervalos.negrita : intervalos.regular;
@@ -44,8 +45,9 @@ export async function ajustarTexto(valor: string, ancho: number, alto: number, m
     }
   }
   const contenido = escapar(normalizado);
-  const archivo = precio ? "Ubuntu-Variable.ttf" : negrita ? "DejaVuSans-Bold.ttf" : "DejaVuSans.ttf";
-  const familia = precio ? "Ubuntu Ultra-Bold" : negrita ? "DejaVu Sans Bold" : "DejaVu Sans";
+  const usarUbuntu = precio || extragruesa;
+  const archivo = usarUbuntu ? "Ubuntu-Variable.ttf" : negrita ? "DejaVuSans-Bold.ttf" : "DejaVuSans.ttf";
+  const familia = usarUbuntu ? "Ubuntu Ultra-Bold" : negrita ? "DejaVu Sans Bold" : "DejaVu Sans";
   const rasterizar = (px: number) => sharp({
     text: {
       text: `<span foreground="${color}"${tachado ? ' strikethrough="true"' : ""}${precio

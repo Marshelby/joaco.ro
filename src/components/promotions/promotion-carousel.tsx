@@ -6,8 +6,7 @@ import type { PointerEvent, ReactNode } from "react";
 
 import styles from "./promotion-carousel.module.css";
 
-const rotationDelay = 6000;
-const controlClass = "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#c3a05a] bg-[#fffdf7] text-primary shadow-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const rotationDelay = 5000;
 
 type Direction = -1 | 1;
 type Position = { active: number; previous: number; direction: Direction };
@@ -123,7 +122,7 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
       aria-roledescription="carrusel"
       aria-label="Promociones disponibles"
       tabIndex={-1}
-      className="min-w-0"
+      className={styles.carousel}
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") setHovered(true);
       }}
@@ -143,83 +142,82 @@ export function PromotionCarousel({ slides }: { slides: ReactNode[] }) {
         }
       }}
     >
-      <div className="relative md:px-14">
-        <div
-          id={viewportId}
-          ref={viewport}
-          className={styles.viewport}
-          data-direction={position.direction === 1 ? "forward" : "backward"}
-          onPointerDown={startGesture}
-          onPointerUp={finishGesture}
-          onPointerCancel={finishGesture}
-          onLostPointerCapture={finishGesture}
-        >
-          {slides.map((slide, index) => {
-            const active = index === position.active;
+      <div
+        id={viewportId}
+        ref={viewport}
+        className={styles.viewport}
+        data-direction={position.direction === 1 ? "forward" : "backward"}
+        onPointerDown={startGesture}
+        onPointerUp={finishGesture}
+        onPointerCancel={finishGesture}
+        onLostPointerCapture={finishGesture}
+      >
+        {slides.map((slide, index) => {
+          const active = index === position.active;
 
-            return (
-              <div
-                key={index}
-                role="group"
-                aria-roledescription="diapositiva"
-                aria-label={`${index + 1} de ${count}`}
-                aria-hidden={active ? undefined : true}
-                inert={!active}
-                className={styles.slide}
-                data-state={active
-                  ? (position.previous < 0 ? "initial" : "entering")
-                  : (index === position.previous ? "leaving" : "inactive")}
-              >
-                {slide}
-              </div>
-            );
-          })}
-        </div>
+          return (
+            <div
+              key={index}
+              role="group"
+              aria-roledescription="diapositiva"
+              aria-label={`${index + 1} de ${count}`}
+              aria-hidden={active ? undefined : true}
+              inert={!active}
+              className={styles.slide}
+              data-state={active
+                ? (position.previous < 0 ? "initial" : "entering")
+                : (index === position.previous ? "leaving" : "inactive")}
+            >
+              {slide}
+            </div>
+          );
+        })}
+      </div>
+      <div className={styles.controls}>
         <button
           type="button"
           aria-label="Promoción anterior"
           aria-controls={viewportId}
-          className={`${controlClass} absolute top-3 left-3 z-10 md:top-1/2 md:left-0 md:-translate-y-1/2`}
+          className={`${styles.control} ${styles.previous}`}
           onClick={() => step(-1)}
         >
           <ChevronLeft aria-hidden="true" className="size-5" />
         </button>
+        <div className={styles.progress}>
+          {slides.map((_, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-label={`Ir a la promoción ${index + 1} de ${count}`}
+              aria-controls={viewportId}
+              aria-current={index === position.active ? "true" : undefined}
+              className={styles.indicator}
+              onClick={() => navigate(index, index > position.active ? 1 : -1)}
+            >
+              <span aria-hidden="true" />
+            </button>
+          ))}
+          {!reducedMotion && (
+            <button
+              type="button"
+              aria-label={paused ? "Reanudar rotación automática" : "Pausar rotación automática"}
+              aria-controls={viewportId}
+              className={styles.control}
+              onClick={() => setPaused(!paused)}
+            >
+              {paused ? <Play aria-hidden="true" className="size-4" /> : <Pause aria-hidden="true" className="size-4" />}
+            </button>
+          )}
+        </div>
         <button
           type="button"
           aria-label="Promoción siguiente"
           aria-controls={viewportId}
-          className={`${controlClass} absolute top-3 right-3 z-10 md:top-1/2 md:right-0 md:-translate-y-1/2`}
+          className={`${styles.control} ${styles.next}`}
           onClick={() => step(1)}
         >
           <ChevronRight aria-hidden="true" className="size-5" />
         </button>
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-center">
-        {slides.map((_, index) => (
-          <button
-            key={index}
-            type="button"
-            aria-label={`Ir a la promoción ${index + 1} de ${count}`}
-            aria-controls={viewportId}
-            aria-current={index === position.active ? "true" : undefined}
-            className="group flex size-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => navigate(index, index > position.active ? 1 : -1)}
-          >
-            <span aria-hidden="true" className="size-2.5 rounded-full bg-[#b89758]/60 group-hover:bg-primary/60 group-aria-[current=true]:w-5 group-aria-[current=true]:bg-primary" />
-          </button>
-        ))}
-        {!reducedMotion && (
-          <button
-            type="button"
-            aria-label={paused ? "Reanudar rotación automática" : "Pausar rotación automática"}
-            aria-controls={viewportId}
-            className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-primary hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => setPaused(!paused)}
-          >
-            {paused ? <Play aria-hidden="true" className="size-4" /> : <Pause aria-hidden="true" className="size-4" />}
-          </button>
-        )}
       </div>
       <p role="status" className="sr-only">{announcement}</p>
     </div>

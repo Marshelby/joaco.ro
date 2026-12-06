@@ -7,6 +7,8 @@ export const plantillasPortada = [
 
 export type PlantillaPortada = typeof plantillasPortada[number]["id"];
 
+export const maxComponentesPortada = 6;
+
 export function esPlantillaPortada(valor: unknown): valor is PlantillaPortada {
   return plantillasPortada.some(({ id }) => id === valor);
 }

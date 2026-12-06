@@ -1,10 +1,10 @@
 import { ArrowRight } from "lucide-react";
 
 import { ErrorState } from "@/components/feedback/error-state";
-import { SectionTitle } from "@/components/home/section-title";
 import { NavigationLink } from "@/components/navigation/navigation-link";
 import { PromotionCard } from "@/components/promotions/promotion-card";
 import { PromotionCarousel } from "@/components/promotions/promotion-carousel";
+import styles from "@/components/promotions/promotion-heading.module.css";
 import { actionLinkVariants } from "@/components/ui/action-link";
 import { ROUTES } from "@/config/routes";
 import { getStorefrontPromotions } from "@/lib/storefront-promotions";
@@ -16,19 +16,22 @@ export async function HomePromotions() {
 
   return (
     <section aria-label="Promociones" className="space-y-4 sm:space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-        <SectionTitle title="Promociones" />
+      <header className={styles.heading}>
+        <h2 className="text-2xl font-semibold tracking-tight text-primary wrap-anywhere sm:text-3xl">Promociones</h2>
         {promotions && (
           <NavigationLink
             href={ROUTES.promotions}
             prefetch={false}
-            className={actionLinkVariants({ variant: "secondary", className: "gap-2" })}
+            className={actionLinkVariants({
+              variant: "secondary",
+              className: "gap-2 border-[#ac8546] bg-linear-to-b from-[#fffcf3] to-[#ebd6a7] text-primary shadow-[0_2px_6px_#76501b26] hover:from-[#f9eed2] hover:to-[#e7cc95]",
+            })}
           >
             Ver promociones
             <ArrowRight aria-hidden="true" className="size-4" />
           </NavigationLink>
         )}
-      </div>
+      </header>
       {promotions === null ? (
         <ErrorState title="No pudimos cargar las promociones" description="Inténtalo nuevamente en unos momentos." />
       ) : promotions.length === 1 ? (

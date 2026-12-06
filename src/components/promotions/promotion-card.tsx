@@ -73,7 +73,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
     <article
       aria-labelledby={titleId}
       className={cn(
-        "grid h-full min-w-0 overflow-hidden rounded-2xl border border-[#c3a05a] bg-[#fffdf7] shadow-[0_5px_16px_#10382214]",
+        "grid h-full min-w-0 overflow-hidden rounded-2xl border border-[#b28c4f] bg-linear-to-b from-[#fffdf6] to-[#fbf3e2] shadow-[0_5px_16px_#76501b26]",
         featured && "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]",
       )}
     >
@@ -82,7 +82,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
         : gallery}
 
       <div className={cn(
-        "flex min-w-0 flex-col gap-4 border-t border-[#d8bd85] p-4 sm:p-6",
+        "flex min-w-0 flex-col gap-3 border-t border-[#c8a86b] p-3 sm:gap-4 sm:p-6",
         featured && "md:border-t-0 md:border-l",
       )}>
         <div className="space-y-2">
@@ -94,7 +94,7 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
           )}
         </div>
 
-        <dl className="mt-auto flex flex-wrap items-end justify-between gap-x-4 gap-y-2 rounded-xl border border-primary/10 bg-[#eff5e9] px-3 py-3 sm:px-4">
+        <dl className="mt-auto flex flex-wrap items-end justify-between gap-x-4 gap-y-2 rounded-xl border border-[#b89655] bg-linear-to-br from-[#fffdf6] to-[#f1e0bd] px-3 py-3 shadow-[inset_0_1px_0_#ffffff] sm:px-4">
           <div className="min-w-0">
             <dt className="sr-only">Precio original</dt>
             <dd className="text-sm text-muted-foreground wrap-anywhere"><s>{money(promotion.total_original_clp)}</s></dd>
@@ -103,13 +103,13 @@ export function PromotionCard({ promotion, featured = false }: { promotion: Stor
               {money(promotion.total_promocional_clp)}
             </dd>
           </div>
-          <div className="flex min-w-0 flex-wrap gap-x-1 rounded-lg border border-[#d8bd85] bg-[#fcf0d3] px-2.5 py-1 text-sm font-semibold text-primary">
+          <div className="flex min-w-0 flex-wrap gap-x-1 rounded-lg border border-[#a78043] bg-linear-to-b from-[#f8ebcc] to-[#e8ce99] px-2.5 py-1 text-sm font-semibold text-[#503614] shadow-[0_2px_5px_#76501b24]">
             <dt>Ahorro</dt>
             <dd className="min-w-0 wrap-anywhere">{money(promotion.ahorro_clp)}</dd>
           </div>
         </dl>
 
-        <details className="group rounded-xl border border-[#e0cda6]">
+        <details className="group rounded-xl border border-[#c8a86b] bg-[#fffdf7]">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
             <span>Productos incluidos ({components.length})</span>
             <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180 motion-safe:transition-transform" />

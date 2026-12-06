@@ -2,7 +2,7 @@ import { obtenerDetallePromocion, obtenerFotosComponentesPromocion, proyectoSupa
 import { uuidPromocion } from "@/lib/admin/promociones-modelo";
 import { cargarFondoPortada, componerPortada, generarMiniaturaPortada } from "@/lib/admin/publicidad-promociones/motor-portadas";
 import { ErrorPublicidad } from "@/lib/admin/publicidad-promociones/plantillas";
-import { esPlantillaPortada } from "@/lib/admin/publicidad-promociones/portadas";
+import { esPlantillaPortada, maxComponentesPortada } from "@/lib/admin/publicidad-promociones/portadas";
 import { consultarIdentidadAdmin } from "@/lib/admin/sesion";
 
 export const runtime = "nodejs";
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
 
     const [{ fondo, dimensiones }, fotos] = await Promise.all([
       cargarFondoPortada(supabase, plantilla, signal),
-      obtenerFotosComponentesPromocion(detalle.componentes.map(({ producto_id }) => producto_id),
+      obtenerFotosComponentesPromocion(detalle.componentes.slice(0, maxComponentesPortada).map(({ producto_id }) => producto_id),
         { ...lectura, exigirLectura: true }),
     ]);
     const webp = await componerPortada(fondo, detalle.componentes, detalle.version.resumen, fotos, signal);

@@ -577,7 +577,8 @@ export async function obtenerPedidoAdmin(id: string, incluirPromociones = false)
     .from("pedidos")
     .select(incluirPromociones ? `${columnasPedido},fecha_actualizacion` : columnasPedido)
     .eq("id", id)
-    .maybeSingle();
+    .maybeSingle()
+    .overrideTypes<Omit<PedidoDetalleFila, "items_pedido">, { merge: false }>();
 
   if (error) throw error;
   if (!data) return null;
@@ -587,10 +588,11 @@ export async function obtenerPedidoAdmin(id: string, incluirPromociones = false)
   const [{ data: items }, grupos] = await Promise.all([
     leerCompleto((desde, hasta) => supabase.from("items_pedido")
       .select(incluirPromociones ? `${columnas},${referencias}` : columnas)
-      .eq("pedido_id", id).order("id").range(desde, hasta)),
+      .eq("pedido_id", id).order("id").range(desde, hasta)
+      .overrideTypes<ItemPedidoFila[], { merge: false }>()),
     incluirPromociones ? obtenerPromocionesHistoricasPorPedido(supabase, [id]).then(porPedido => porPedido.get(id) ?? []) : [],
   ]);
-  const fila = { ...data, items_pedido: items } as unknown as PedidoDetalleFila;
+  const fila: PedidoDetalleFila = { ...data, items_pedido: items };
   const [ubicaciones, historialPrecios] = await Promise.all([
     obtenerUbicacionesSnapshot(supabase, [fila.id]),
     obtenerHistorialPreciosAdministrativos(supabase, (fila.items_pedido ?? []).map((item) => item.id)),

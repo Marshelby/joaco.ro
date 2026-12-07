@@ -67,7 +67,7 @@ async function AdminRoutesContent({ searchParams }: { searchParams: Promise<{ fe
     ...(ruta?.autorizaciones ?? []).map(a => responsableAdmin(a.actor)),
   ]);
   const nombreRepartidor = (id: string) => nombreResponsable({ id, rol: "repartidor" });
-  const entrega = await obtenerDetalleEntregaAdmin(fecha);
+  const entrega = await obtenerDetalleEntregaAdmin(fecha, Boolean(ruta));
   const contabilidad = await obtenerContabilidadRutas(fecha, entrega.pedidos.map(p => p.id));
   const utilidadDia = await obtenerPresentacionUtilidadDia(fecha);
   const dias = Array.from({ length: 7 }, (_, n) => sumarDiasCalendario(hoy, n));

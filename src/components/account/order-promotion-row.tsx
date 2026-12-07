@@ -1,9 +1,11 @@
-import { Package } from "lucide-react";
+import { ChevronDown, Package } from "lucide-react";
 
 import { PromotionCover } from "@/components/promotions/promotion-cover";
 import type { EntregaLineaCuenta, PromocionCuenta } from "@/lib/account/pedido-promociones";
-import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 import { formatCLP } from "@/lib/formatters";
+
+import { OrderProductImage } from "./order-product-image";
+import { orderProductFormat, orderProductQuantity } from "./order-product-format";
 
 const formato = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 3 });
 
@@ -36,19 +38,30 @@ export function OrderPromotionRow({ pack, entrega }: {
         <div><dt>Ahorro pactado</dt><dd className="font-semibold">{formatCLP(BigInt(pack.ahorro))}</dd></div>
         {definitivo !== null && definitivo !== subtotal ? <div><dt>Subtotal definitivo</dt><dd className="font-semibold text-primary">{formatCLP(definitivo)}</dd></div> : null}
       </dl>
-      <details className="mt-3 border-t border-[#d6bd88] pt-2 text-sm">
-        <summary className="cursor-pointer font-semibold text-[#684719]">Productos incluidos</summary>
-        <ul className="mt-2 space-y-2">
+      <details className="group mt-3 border-t border-[#d6bd88] text-sm">
+        <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 font-semibold text-[#684719] focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+          Productos incluidos
+          <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <ul className="divide-y divide-[#d6bd88]/60">
           {pack.componentes.map((item) => {
-            const format = (cantidad: number) => formatearCantidadPreparacionEntrega(cantidad, item.presentacion, item.unidad, item.modoCantidad);
+            // La línea histórica ya incluye la cantidad de todos los packs.
+            const format = (cantidad: number) => orderProductQuantity(cantidad, item.presentacion, item.unidad, item.modoCantidad);
+            const formatoPack = orderProductFormat(item.presentacion, item.unidad, item.modoCantidad, item.contenidoPresentacion);
             const entregada = entrega?.[item.id]?.cantidad;
-            return <li key={item.id}>
-              <p className="font-medium">{item.nombre}{item.presentacion ? ` · ${item.presentacion}` : ""}</p>
-              <p>{format(item.cantidad)}{entregada != null && entregada !== item.cantidad ? ` · Entregado ${format(entregada)}` : ""}</p>
-              {item.modoCantidad === "presentacion_cerrada" && item.contenidoPresentacion !== null
-                ? <p className="text-xs">Formato {formato.format(item.contenidoPresentacion)} {item.unidad}</p>
-                : null}
-            </li>;
+            return (
+              <li key={item.id} className="flex items-center gap-3 py-2.5 last:pb-0">
+                <OrderProductImage src={item.rutaImagen} />
+                <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                  <p className="min-w-0 break-words font-medium text-[#47351d]">{item.nombre}</p>
+                  <p className="text-sm font-semibold text-[#684719] tabular-nums">{format(item.cantidad)}</p>
+                  {formatoPack ? <p className="w-full text-xs">{formatoPack}</p> : null}
+                  {entregada != null && entregada !== item.cantidad ? (
+                    <p className="w-full text-xs tabular-nums">Entregado {format(entregada)}</p>
+                  ) : null}
+                </div>
+              </li>
+            );
           })}
         </ul>
       </details>

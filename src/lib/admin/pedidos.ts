@@ -46,6 +46,7 @@ export type ItemPreparacionPedidoAdmin = {
   id: string;
   pedidoId: string;
   nombreProducto: string;
+  rutaImagen?: string | null;
   nombrePresentacion: string | null;
   unidad: string;
   cantidad: number;
@@ -187,6 +188,7 @@ type PedidoEntregaFila = PedidoListadoFila & {
 };
 
 type ItemPedidoEntregaFila = {
+  productos?: ItemPedidoFila["productos"];
   pedido_promocion_id: string | null;
   promocion_version_id: string | null;
   promocion_componente_id: string | null;
@@ -389,7 +391,7 @@ export const obtenerCantidadPedidosRecibidos = cache(async () => {
   return count ?? 0;
 });
 
-export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<DetalleEntregaAdmin> {
+export async function obtenerDetalleEntregaAdmin(fecha: string, incluirFotos = false): Promise<DetalleEntregaAdmin> {
   const supabase = await crearClienteSupabaseServidor();
   const { data, error } = await leerCompleto((desde, hasta) => supabase
     .from("pedidos")
@@ -457,7 +459,7 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
   if (idsPedidos.length > 0) {
     const { data: filasItems } = await leerPorIds(idsPedidos, (lote, desde, hasta) => supabase
       .from("items_pedido")
-      .select("id,pedido_id,producto_id,presentacion_producto_id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,modo_cantidad_snapshot,total_linea:total_linea::text,precio_final_unitario_snapshot,total_final_administrativo,pedido_promocion_id,promocion_version_id,promocion_componente_id,promocion_total_original_clp:promocion_total_original_clp::text")
+      .select(`id,pedido_id,producto_id,presentacion_producto_id,nombre_producto_snapshot,nombre_presentacion_snapshot,unidad_snapshot,cantidad,modo_cantidad_snapshot,total_linea:total_linea::text,precio_final_unitario_snapshot,total_final_administrativo,pedido_promocion_id,promocion_version_id,promocion_componente_id,promocion_total_original_clp:promocion_total_original_clp::text${incluirFotos ? ",productos(ruta_imagen)" : ""}`)
       .in("pedido_id", lote)
       .order("fecha_creacion", { ascending: true })
       .order("id", { ascending: true }).range(desde, hasta)
@@ -489,6 +491,7 @@ export async function obtenerDetalleEntregaAdmin(fecha: string): Promise<Detalle
         motivoFaltante: preparacion?.motivo_faltante ?? null,
         tieneFaltante: cantidadPreparada !== null && cantidadPreparada < Number(item.cantidad),
       };
+      if (incluirFotos) itemPreparacion.rutaImagen = item.productos?.ruta_imagen ?? null;
       const referencia = referenciaHistoricaComponente(item);
       if (referencia) itemPreparacion.referencia = { ...referencia, totalAsignado: String(item.total_linea) };
       const itemsPedido = itemsPorPedido.get(item.pedido_id) ?? [];

@@ -6,6 +6,7 @@ import { guardarAvancePreparacion } from "@/app/(admin)/admin/rutas/preparacion-
 import { KG_QUANTITY_INPUT_STEP, KG_QUANTITY_STEP, roundQuantity } from "@/lib/cart-quantity";
 import { formatCLP } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
+import { PreparationProductImage } from "./preparation-product-image";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 import { resolverModoCantidadPreparacion } from "@/lib/order-preparation";
 import { prorratearAsignacionPromocional } from "@/lib/admin/pedido-promociones-historicas";
@@ -123,8 +124,13 @@ export function PreparationCompactItemControl({ item, version, soloLectura = fal
       <input type="hidden" name="itemPedidoId" value={item.id} />
       <div className={soloPreparacion ? "grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" : "flex flex-wrap items-center justify-between gap-3"}>
         <div className="min-w-0 flex-1">
-          <p className="break-words font-medium">{item.nombreProducto}</p>
-          {item.nombrePresentacion ? <p className="text-xs text-muted-foreground">{item.nombrePresentacion}</p> : null}
+          <div className="flex min-w-0 items-center gap-2.5">
+            {soloPreparacion && item.rutaImagen !== undefined && <PreparationProductImage src={item.rutaImagen} />}
+            <div className="min-w-0">
+              <p className="break-words font-medium">{item.nombreProducto}</p>
+              {item.nombrePresentacion ? <p className="text-xs text-muted-foreground">{item.nombrePresentacion}</p> : null}
+            </div>
+          </div>
           {soloPreparacion ? <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
             <span>Solicitado: <strong>{formato(item.cantidad)}</strong></span>
             <span>Cargado: <strong>{cantidadGuardada === null ? "—" : formato(cantidadGuardada)}</strong></span>

@@ -10,6 +10,7 @@ export type ComponentePromocionCuenta = {
   modoCantidad: ModoCantidadSnapshot | null;
   cantidad: number;
   contenidoPresentacion: number | null;
+  rutaImagen?: string | null;
 };
 
 export type PromocionCuenta = {

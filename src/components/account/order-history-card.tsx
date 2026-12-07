@@ -3,6 +3,7 @@ import { CalendarDays, Package, Truck } from "lucide-react";
 import { CustomerOrderStatusBadge } from "@/components/account/customer-order-status-badge";
 import { PreparationStatusBadge } from "@/components/order/preparation-status-badge";
 import { OrderRepeatAction } from "@/components/account/order-repeat-action";
+import { OrderProductImage } from "@/components/account/order-product-image";
 import { OrderPromotionRow } from "@/components/account/order-promotion-row";
 import { OrderDetailDialog } from "@/components/account/order-detail-dialog";
 import { formatCLP, formatDateCL } from "@/lib/formatters";
@@ -33,16 +34,19 @@ export function OrderHistoryCard({ order }: { order: PedidoCuentaListado }) {
         <div className="min-w-0 space-y-2">
           <div className="flex items-start gap-2.5">
             <Package className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-foreground">{order.cantidadLineas} {order.cantidadLineas === 1 ? "línea de compra" : "líneas de compra"}</p>
               {order.resumenProductos.length ? <ul className="mt-1 space-y-1 text-sm text-muted-foreground">
                 {order.resumenProductos.map((item) => {
                   const definitivo = order.entregaPorItem[item.id]?.importe;
-                  return <li key={item.id} className="flex flex-wrap gap-x-2">
-                    <span>{item.nombre}</span>
-                    <span className="tabular-nums">{definitivo != null && definitivo !== item.subtotal
-                      ? `${formatCLP(item.subtotal)} pactado · ${formatCLP(definitivo)} definitivo`
-                      : formatCLP(item.subtotal)}</span>
+                  return <li key={item.id} className="flex items-center gap-3 py-1">
+                    <OrderProductImage src={item.rutaImagen} />
+                    <div className="min-w-0">
+                      <p className="break-words font-medium text-foreground">{item.nombre}</p>
+                      <p className="text-xs tabular-nums">{definitivo != null && definitivo !== item.subtotal
+                        ? `${formatCLP(item.subtotal)} pactado · ${formatCLP(definitivo)} definitivo`
+                        : formatCLP(item.subtotal)}</p>
+                    </div>
                   </li>;
                 })}
               </ul> : null}

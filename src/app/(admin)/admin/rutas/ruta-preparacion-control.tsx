@@ -6,6 +6,7 @@ import type { DetalleEntregaAdmin } from "@/lib/admin/pedidos";
 import type { RutaMultiple } from "./multiple-types";
 import { confirmarPreparacionRuta } from "./preparacion-actions";
 import { formatCLP } from "@/lib/formatters";
+import { PreparationProductImage } from "@/components/admin/preparation-product-image";
 import { PreparationOrderProducts } from "@/components/admin/preparation-order-products";
 import { Button } from "@/components/ui/button";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
@@ -79,7 +80,10 @@ export function RutaPreparacionControl({ ruta, pedidos, habilitada, fecha }: Pro
                   : preparada === null ? "Pendiente de cantidad" : "Excepción comercial indicada en el resumen";
 
                 return <li key={i.id} className="space-y-2 py-3 text-sm">
-                  <p>{i.nombreProducto} · {i.nombrePresentacion ?? i.unidad} · <strong>{estadoLinea}</strong></p>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {i.rutaImagen !== undefined && <PreparationProductImage src={i.rutaImagen} />}
+                    <p className="min-w-0 break-words">{i.nombreProducto} · {i.nombrePresentacion ?? i.unidad} · <strong>{estadoLinea}</strong></p>
+                  </div>
                   <p className="text-xs">Solicitado: {formato(i.cantidad)} · Preparado: {preparada === null ? "Sin preparar" : formato(preparada)} · Enviado: {formato(0)} · Diferencia: {preparada === null ? "Pendiente" : formato(preparada - i.cantidad)}</p>
                   <p className="text-xs">Importe: {importe}</p>
                   {i.motivoFaltante && <p className="text-xs text-muted-foreground">{i.motivoFaltante}</p>}

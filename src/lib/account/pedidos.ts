@@ -35,7 +35,7 @@ export type PedidoCuentaListado = {
   regimenContable: "legado" | "entrega_v1";
   preparacionEstado: PreparacionEstado | null;
   cantidadLineas: number;
-  resumenProductos: ReadonlyArray<{ id: string; nombre: string; subtotal: number }>;
+  resumenProductos: ReadonlyArray<{ id: string; nombre: string; subtotal: number; rutaImagen: string | null }>;
   entregaPorItem: Record<string, EntregaLineaCuenta>;
   promociones: readonly PromocionCuenta[];
 };
@@ -114,7 +114,13 @@ type PedidoListadoFila = {
   correcciones_venta_entregada: Array<Pick<SnapshotVenta, "total" | "productos">> | null;
   preparacion_estado: PreparacionEstado | null;
   promociones_cuenta: PromocionCuenta[];
-  items_pedido: Array<{ id: string; nombre_producto_snapshot: string; pedido_promocion_id: string | null; total_linea: number | string }> | null;
+  items_pedido: Array<{
+    id: string;
+    nombre_producto_snapshot: string;
+    pedido_promocion_id: string | null;
+    total_linea: number | string;
+    productos: { ruta_imagen: string | null } | null;
+  }> | null;
 };
 
 type PedidoDetalleFila = Omit<PedidoListadoFila, "items_pedido"> & {
@@ -165,6 +171,7 @@ function mapPedidoListado(fila: PedidoListadoFila): PedidoCuentaListado {
   const items = fila.items_pedido ?? [];
   const promociones = validarPromocionesPedidoCuenta(fila.id, fila.promociones_cuenta, items);
   const normales = items.filter((item) => item.pedido_promocion_id === null);
+  const imagenesPorItem = new Map(items.map((item) => [item.id, item.productos?.ruta_imagen]));
   const correccion = fila.correcciones_venta_entregada?.[0];
   const definitivo = correccion ? correccion.total : fila.total_venta_definitiva;
   const productosEntrega = fila.estado === "entregado" ? (correccion ? correccion.productos : fila.productos_entrega) : null;
@@ -190,9 +197,20 @@ function mapPedidoListado(fila: PedidoListadoFila): PedidoCuentaListado {
     regimenContable: fila.regimen_contable,
     preparacionEstado: fila.preparacion_estado,
     cantidadLineas: normales.length + promociones.length,
-    resumenProductos: normales.map((item) => ({ id: item.id, nombre: item.nombre_producto_snapshot, subtotal: Number(item.total_linea) })),
+    resumenProductos: normales.map((item) => ({
+      id: item.id,
+      nombre: item.nombre_producto_snapshot,
+      subtotal: Number(item.total_linea),
+      rutaImagen: item.productos?.ruta_imagen ?? null,
+    })),
     entregaPorItem,
-    promociones,
+    promociones: promociones.map((pack) => ({
+      ...pack,
+      componentes: pack.componentes.map((item) => ({
+        ...item,
+        rutaImagen: item.rutaImagen ?? imagenesPorItem.get(item.id) ?? null,
+      })),
+    })),
   };
 }
 
@@ -203,7 +221,7 @@ export async function obtenerPedidosCuenta(): Promise<readonly PedidoCuentaLista
   const supabase = await crearClienteSupabaseServidor();
   const { data, error } = await supabase
     .from("pedidos")
-    .select("id,numero_pedido,estado,fecha_creacion,fecha_entrega,total,total_final,preparacion_estado,regimen_contable,total_venta_definitiva:venta_definitiva_snapshot->total,productos_entrega:venta_definitiva_snapshot->productos,correcciones_venta_entregada(total:nuevos->total,productos:nuevos->productos),promociones_cuenta,items_pedido(id,nombre_producto_snapshot,pedido_promocion_id,total_linea)")
+    .select("id,numero_pedido,estado,fecha_creacion,fecha_entrega,total,total_final,preparacion_estado,regimen_contable,total_venta_definitiva:venta_definitiva_snapshot->total,productos_entrega:venta_definitiva_snapshot->productos,correcciones_venta_entregada(total:nuevos->total,productos:nuevos->productos),promociones_cuenta,items_pedido(id,nombre_producto_snapshot,pedido_promocion_id,total_linea,productos(ruta_imagen))")
     .eq("cliente_id", cliente.id)
     .order("version", { referencedTable: "correcciones_venta_entregada", ascending: false })
     .limit(1, { referencedTable: "correcciones_venta_entregada" })

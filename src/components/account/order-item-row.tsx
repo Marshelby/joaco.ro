@@ -1,4 +1,5 @@
 import type { ItemPedidoCuenta } from "@/lib/account/pedidos";
+import { formatCLP } from "@/lib/formatters";
 import { CatalogImage } from "@/components/media/catalog-image";
 import { formatearCantidadPreparacionEntrega } from "@/lib/delivery-preparation-quantity";
 
@@ -21,6 +22,8 @@ export function OrderItemRow({ item }: { item: ItemPedidoCuenta }) {
       <div className="min-w-0">
         <h3 className="break-words text-sm font-medium leading-5 text-foreground">{item.nombreProductoSnapshot}</h3>
         <p className="mt-1 text-sm text-muted-foreground">{item.nombrePresentacionSnapshot ?? item.unidadSnapshot}</p>
+        <p className="mt-1 text-sm tabular-nums">Subtotal pactado <strong>{formatCLP(item.subtotal)}</strong></p>
+        {item.importeDefinitivo !== null && item.importeDefinitivo !== item.subtotal ? <p className="mt-1 text-sm tabular-nums">Subtotal definitivo <strong>{formatCLP(item.importeDefinitivo)}</strong></p> : null}
         <div className="mt-2 flex flex-wrap gap-2 text-xs font-medium tabular-nums">
           <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-900">
             Solicitado {formatQuantity(item.cantidad)}

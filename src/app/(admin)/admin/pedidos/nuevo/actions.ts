@@ -165,13 +165,31 @@ export async function buscarClientesPedido(busqueda: string, pagina: number) {
   return obtenerClientesAdmin(z.string().max(120).parse(busqueda), z.number().int().min(1).max(limitePaginas).parse(pagina));
 }
 
-export async function cargarClientePedido(id: string) {
+export async function cargarClientePedido(id: string, pedidoRecibidoId?: string) {
   const clienteId = z.uuid().parse(id);
   // La ficha comprueba sesión y rol antes de consultar los datos administrativos.
   const ficha = await leerFichaComercial(clienteId);
   if (ficha.cliente.id !== clienteId || !ficha.cliente.activo) throw new Error("Cliente no disponible");
   const cuenta = await obtenerClienteAdmin(clienteId);
   if (!cuenta || !cuenta.activo) throw new Error("Cliente no disponible");
+  const ubicaciones = ficha.direcciones.filter((ubicacion) => ubicacion.activa);
+  if (pedidoRecibidoId) {
+    const db = await administradorComercial();
+    const { data: pedido, error } = await db.from("pedidos").select("id")
+      .eq("id", z.uuid().parse(pedidoRecibidoId)).eq("estado", "recibido")
+      .eq("canal_origen", "web").eq("cliente_id", clienteId).maybeSingle();
+    if (error) throw new Error("No fue posible verificar el origen del pedido.");
+    if (pedido) {
+      const { data: personales, error: errorDirecciones } = await db.from("direcciones_cliente")
+        .select("id,nombre_ubicacion,nombre,destinatario,telefono_contacto,direccion,comuna,region,referencia,zona_entrega_id,latitud,longitud,es_principal,activa,zonas_entrega!inner()")
+        .eq("cliente_id", clienteId).eq("ambito", "personal").eq("activa", true)
+        .eq("zonas_entrega.activa", true).gte("latitud", -90).lte("latitud", 90)
+        .gte("longitud", -180).lte("longitud", 180)
+        .order("es_principal", { ascending: false }).order("id");
+      if (errorDirecciones || !personales) throw new Error("No fue posible cargar las direcciones personales del pedido.");
+      ubicaciones.push(...personales);
+    }
+  }
   return {
     cliente: {
       id: ficha.cliente.id,
@@ -180,7 +198,7 @@ export async function cargarClientePedido(id: string) {
       email: ficha.cliente.email,
     },
     saldoActual: cuenta.saldoActual,
-    ubicaciones: ficha.direcciones.filter((ubicacion) => ubicacion.activa),
+    ubicaciones,
   };
 }
 
@@ -344,7 +362,7 @@ export async function cargarPedidoParaAceptar(id: string) {
     }
   };
   const [cliente, items, detalle] = await Promise.all([
-    pedido.cliente_id ? cargarClientePedido(pedido.cliente_id).catch(() => null) : null,
+    pedido.cliente_id ? cargarClientePedido(pedido.cliente_id, pedidoId).catch(() => null) : null,
     leerLineas(),
     obtenerPedidoAdmin(pedidoId, true),
   ]);
@@ -362,15 +380,7 @@ export async function cargarPedidoParaAceptar(id: string) {
       ...item, referencia: { ...item.referencia, totalOriginal: String(item.referencia.totalOriginal) },
     })),
   }));
-  // Una dirección de checkout puede pertenecer al ámbito de cuenta.
   const ubicacionId = pedido.direccion_cliente_id ?? "";
-  let inicial = cliente;
-  if (cliente && ubicacionId && !cliente.ubicaciones.some((ubicacion) => ubicacion.id === ubicacionId)) {
-    const { data: ubicacion } = await db.from("direcciones_cliente")
-      .select("id,nombre_ubicacion,nombre,destinatario,telefono_contacto,direccion,comuna,region,referencia,zona_entrega_id,latitud,longitud,es_principal,activa")
-      .eq("id", ubicacionId).eq("cliente_id", pedido.cliente_id).eq("activa", true).maybeSingle();
-    if (ubicacion) inicial = { ...cliente, ubicaciones: [...cliente.ubicaciones, ubicacion] };
-  }
 
   const referencias = items.map((item) => {
     const totalFinal = Number(item.total_linea);
@@ -407,7 +417,7 @@ export async function cargarPedidoParaAceptar(id: string) {
   });
 
   return {
-    inicial, ubicacionId, catalogo: null, lineas: referencias.map((linea) => linea.editable),
+    inicial: cliente, ubicacionId, catalogo: null, lineas: referencias.map((linea) => linea.editable),
     numero: String(pedido.numero_pedido),
     entrega: {
       pedidoId, version: String(pedido.fecha_actualizacion), clienteId: pedido.cliente_id, ubicacionId: pedido.direccion_cliente_id,

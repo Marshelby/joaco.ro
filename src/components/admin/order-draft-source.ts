@@ -95,7 +95,7 @@ export async function validarReferenciasPedido({
   fecha?: string | null;
 }) {
   const [cliente, catalogo, fechas] = await Promise.all([
-    clienteId ? cargarClientePedido(clienteId).catch(() => {
+    clienteId ? cargarClientePedido(clienteId, pedidoRecibidoId).catch(() => {
       throw new Error("No fue posible validar el cliente activo.");
     }) : null,
     lineas.length ? cargarCatalogoPedido(clienteId ?? undefined, ubicacionId ?? undefined, pedidoRecibidoId).catch(() => {
@@ -110,11 +110,11 @@ export async function validarReferenciasPedido({
     if (!ubicacion || ![ubicacion.nombre_ubicacion, ubicacion.nombre, ubicacion.direccion].some((valor) => valor?.trim())
       || ubicacion.latitud === null || !Number.isFinite(ubicacion.latitud) || Math.abs(ubicacion.latitud) > 90
       || ubicacion.longitud === null || !Number.isFinite(ubicacion.longitud) || Math.abs(ubicacion.longitud) > 180) {
-      throw new Error("Selecciona una ubicación comercial activa con nombre o dirección y coordenadas válidas.");
+      throw new Error("Selecciona una ubicación de entrega activa con nombre o dirección y coordenadas válidas.");
     }
     const campos = ["nombre_ubicacion", "nombre", "direccion", "comuna", "region", "latitud", "longitud", "zona_entrega_id"] as const;
     if (referenciaUbicacion && campos.some((campo) => referenciaUbicacion[campo] !== ubicacion[campo])) {
-      throw new Error("La ubicación comercial cambió. Vuelve a seleccionar el cliente y la ubicación para revisar sus datos.");
+      throw new Error("La ubicación de entrega cambió. Vuelve a seleccionar el cliente y la ubicación para revisar sus datos.");
     }
   }
   if (catalogo && lineas.some((linea) => {

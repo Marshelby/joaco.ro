@@ -10,6 +10,7 @@ import { mensajeContratoAntiguo, useCart } from "@/components/cart/cart-provider
 import { CartSummary } from "@/components/cart/cart-summary";
 import { PublicLink } from "@/components/navigation/public-navigation-feedback";
 import { Button } from "@/components/ui/button";
+import { promotionCheckoutEnabled } from "@/config/promotion-checkout";
 import { ROUTES } from "@/config/routes";
 
 const CartPreviewContext = createContext<Dialog.Handle<unknown> | null>(null);
@@ -73,7 +74,7 @@ export function CartPreview({ children }: { children: ReactNode }) {
                   <div className="min-h-0 overflow-y-auto overscroll-contain">
                     <h2 className="mb-3 text-base font-semibold text-foreground">Resumen</h2>
                     {promociones.length && !cotizacionMixta ? <p role="status">El total estimado está pendiente. Revisa las promociones de tu carrito.</p> : <CartSummary subtotal={cotizacionMixta?.subtotal ?? totalEstimado} ahorro={cotizacionMixta ? ahorroPromocional : undefined} />}
-                    {salidaAntiguaBloqueada && !errorAlmacenamiento ? <p className="mt-3 text-sm">{mensajeContratoAntiguo}</p> : null}
+                    {salidaAntiguaBloqueada && !errorAlmacenamiento && !promotionCheckoutEnabled ? <p className="mt-3 text-sm">{mensajeContratoAntiguo}</p> : null}
                   </div>
                   <Button
                     nativeButton={false}

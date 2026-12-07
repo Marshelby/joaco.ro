@@ -2,11 +2,12 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { promotionCartEnabled } from "@/config/promotion-checkout";
 import { adjustCartQuantity, getCartLineSubtotal, getCartQuantityMinimum, isFractionalKgItem, isValidCartQuantity, roundQuantity } from "@/lib/cart-quantity";
 import {
   calcularPromocion, compararVersiones, consultarVersionesPromocionales, cotizarCarritoMixto,
   excedeTotalComercial, expandirComponentes, lineaPromocional, MAX_LINEAS_COMERCIALES,
-  revisarPromocion, versionPublicaId, type EstadoPromocional, type LineaPromocional,
+  revisarPromocion, versionPublicaId, type EstadoPromocional, type LineaPromocional, type VersionPromocional,
 } from "@/lib/cart-promotions";
 import type { CartItem, CartLine, CartProductInput } from "@/types/cart";
 
@@ -19,15 +20,23 @@ function nuevaRevisionSeleccion() {
 type CartState = {
   items: CartItem[];
   promociones: LineaPromocional[];
+  carritoId: string | null;
+  revisionConfirmada: string | null;
   revisionRetiros: string | null;
+  revisionCheckout: string | null;
 };
 export type ModoCargaCarrito = "fusionar" | "reemplazar";
-export type LineaCargaCarrito = { item: CartProductInput; cantidad: number };
+type LineaCargaCarrito = { item: CartProductInput; cantidad: number };
 export type ResultadoCargaCarrito = {
   agregadas: number;
   fusionadas: number;
   omitidas: number;
 };
+type PromocionCargaCarrito = { version: VersionPromocional; unidades: number };
+type ResultadoRepeticionCarrito =
+  | { estado: "cargado"; resultado: ResultadoCargaCarrito }
+  | { estado: Exclude<ResultadoPromocion, "vigente"> | "sin_lineas"; nombre?: string };
+
 type CartAction =
   | { type: "add"; item: CartProductInput; cantidad?: number }
   | { type: "increment"; productoId: string; presentacionId: string }
@@ -35,7 +44,9 @@ type CartAction =
   | { type: "set-quantity"; productoId: string; presentacionId: string; cantidad: number }
   | { type: "remove"; productoId: string; presentacionId: string };
 
-const initialState: CartState = { items: [], promociones: [], revisionRetiros: null };
+const initialState: CartState = {
+  items: [], promociones: [], carritoId: null, revisionConfirmada: null, revisionRetiros: null, revisionCheckout: null,
+};
 
 function sameItem(item: CartItem, productoId: string, presentacionId: string) {
   return item.productoId === productoId && item.presentacionId === presentacionId;
@@ -150,16 +161,26 @@ function leerCarrito(texto: string | null): CartState {
     }
   }
   const revisionRetiros = "revisionRetiros" in datos && typeof datos.revisionRetiros === "string" ? datos.revisionRetiros : null;
-  return { items, promociones, revisionRetiros };
+  const revisionCheckout = "revisionCheckout" in datos && typeof datos.revisionCheckout === "string" ? datos.revisionCheckout : null;
+  const carritoId = "carritoId" in datos && typeof datos.carritoId === "string" ? datos.carritoId : null;
+  const revisionConfirmada = "revisionConfirmada" in datos && typeof datos.revisionConfirmada === "string" ? datos.revisionConfirmada : null;
+  return { items, promociones, carritoId, revisionConfirmada, revisionRetiros, revisionCheckout };
 }
 
 function obtenerLineas(state: CartState): CartLine[] {
   return [...state.items.map((item) => ({ tipo: "producto", item } as const)), ...state.promociones];
 }
 
-function serializarCarrito(state: CartState) {
-  return JSON.stringify({ version: 2, revisionRetiros: state.revisionRetiros, lineas: obtenerLineas(state) });
+function serializarCarrito(state: CartState, formatoAnterior = false) {
+  return JSON.stringify({
+    version: 2, revisionRetiros: state.revisionRetiros, revisionCheckout: state.revisionCheckout,
+    lineas: obtenerLineas(state),
+    ...(formatoAnterior ? {} : { carritoId: state.carritoId, revisionConfirmada: state.revisionConfirmada }),
+  });
 }
+
+type RevisionCompartida = { actual: string; anterior: string; carritoId: string | null };
+type CoordinarCheckout = <T>(operacion: (revision: RevisionCompartida, limpiar: () => boolean) => T) => Promise<T>;
 
 type Mutacion = (estado: CartState) => CartState;
 
@@ -171,18 +192,37 @@ function conBloqueoCarrito<T>(operacion: () => T): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const apertura = indexedDB.open(STORAGE_KEY, 1);
     apertura.onupgradeneeded = () => { apertura.result.createObjectStore("bloqueo"); };
+    let bloqueado = false;
+    apertura.onblocked = () => {
+      bloqueado = true;
+      reject(new Error("No se pudo abrir el bloqueo del carrito"));
+    };
     apertura.onerror = () => reject(apertura.error);
     apertura.onsuccess = () => {
       const db = apertura.result;
-      const transaccion = db.transaction("bloqueo", "readwrite");
-      const turno = transaccion.objectStore("bloqueo").get(STORAGE_KEY);
+      if (bloqueado) {
+        db.close();
+        return;
+      }
+      let transaccion: IDBTransaction;
+      let turno: IDBRequest;
+      try {
+        transaccion = db.transaction("bloqueo", "readwrite");
+        turno = transaccion.objectStore("bloqueo").get(STORAGE_KEY);
+      } catch (error) {
+        db.close();
+        reject(error);
+        return;
+      }
       transaccion.onabort = () => { db.close(); reject(transaccion.error); };
-      transaccion.oncomplete = () => db.close();
+      let resultado: T;
+      transaccion.oncomplete = () => { db.close(); resolve(resultado); };
       turno.onsuccess = () => {
         try {
-          resolve(operacion());
+          resultado = operacion();
         } catch (error) {
           reject(error);
+          transaccion.abort();
         }
       };
     };
@@ -221,9 +261,11 @@ function useCartPersistence() {
     if (!sincronizar()) return false;
     try {
       if (pendientes.current.length) {
-        const texto = serializarCarrito(actual.current);
+        const carrito = { ...actual.current, carritoId: actual.current.carritoId ?? nuevaRevisionSeleccion() };
+        const texto = serializarCarrito(carrito);
         window.localStorage.setItem(STORAGE_KEY, texto);
-        base.current = { texto, carrito: actual.current };
+        base.current = { texto, carrito };
+        publicar(carrito);
         pendientes.current = [];
       }
       setErrorAlmacenamiento(false);
@@ -232,14 +274,19 @@ function useCartPersistence() {
       setErrorAlmacenamiento(true);
       return false;
     }
-  }, [sincronizar]);
+  }, [publicar, sincronizar]);
 
   const aplicar = useCallback((mutacion: Mutacion) => {
     if (!hidratado.current) return;
     sincronizar();
-    const siguiente = mutacion(actual.current);
+    const revisionCheckout = nuevaRevisionSeleccion();
+    const aplicarConRevision: Mutacion = (carrito) => {
+      const siguiente = mutacion(carrito);
+      return siguiente === carrito ? carrito : { ...siguiente, revisionCheckout };
+    };
+    const siguiente = aplicarConRevision(actual.current);
     if (siguiente === actual.current) return;
-    pendientes.current.push(mutacion);
+    pendientes.current.push(aplicarConRevision);
     publicar(siguiente);
     void conBloqueoCarrito(guardar).catch(() => setErrorAlmacenamiento(true));
   }, [guardar, publicar, sincronizar]);
@@ -269,12 +316,55 @@ function useCartPersistence() {
     return { carrito: actual.current, disponible };
   }, [sincronizar]);
 
-  return { state, isHydrated, errorAlmacenamiento, aplicar, snapshot, guardar, publicar, pendientes };
+  const persistir = useCallback((carrito: CartState) => {
+    try {
+      const texto = serializarCarrito(carrito);
+      window.localStorage.setItem(STORAGE_KEY, texto);
+      base.current = { texto, carrito };
+      publicar(carrito);
+      setErrorAlmacenamiento(false);
+      return true;
+    } catch {
+      setErrorAlmacenamiento(true);
+      return false;
+    }
+  }, [publicar]);
+
+  const coordinarCheckout = useCallback<CoordinarCheckout>((operacion) =>
+    conBloqueoCarrito(() => {
+      if (!hidratado.current || !guardar()) throw new Error("Carrito compartido no disponible");
+      const carrito = actual.current;
+      const revision = {
+        actual: serializarCarrito(carrito),
+        anterior: serializarCarrito(carrito, true),
+        carritoId: carrito.carritoId,
+      };
+      return operacion(revision, () => persistir({
+        ...initialState,
+        carritoId: carrito.carritoId,
+        revisionCheckout: nuevaRevisionSeleccion(),
+        revisionRetiros: carrito.revisionRetiros,
+        revisionConfirmada: carrito.revisionCheckout ?? carrito.carritoId,
+      }));
+    }), [guardar, persistir]);
+
+  // Asigna identidad a las selecciones persistidas antes de Fase 14.1, bajo el mismo bloqueo.
+  useEffect(() => {
+    if (!isHydrated || state.carritoId || (!state.items.length && !state.promociones.length)) return;
+    void conBloqueoCarrito(() => {
+      if (!guardar()) return;
+      const carrito = actual.current;
+      if (carrito.carritoId || (!carrito.items.length && !carrito.promociones.length)) return;
+      persistir({ ...carrito, carritoId: nuevaRevisionSeleccion() });
+    }).catch(() => setErrorAlmacenamiento(true));
+  }, [guardar, isHydrated, persistir, state]);
+
+  return { state, isHydrated, errorAlmacenamiento, aplicar, snapshot, guardar, publicar, pendientes, persistir, coordinarCheckout };
 }
 
 export const mensajeContratoAntiguo = "Las promociones de tu carrito se conservan. El envío de estos pedidos aún no está habilitado.";
 
-type ResultadoPromocion = EstadoPromocional | "seleccion_modificada" | "almacenamiento";
+type ResultadoPromocion = EstadoPromocional | "promociones_deshabilitadas" | "seleccion_modificada" | "almacenamiento";
 
 function subtotalMixto(state: CartState) {
   let subtotal = BigInt(0);
@@ -286,7 +376,7 @@ function subtotalMixto(state: CartState) {
   return state.promociones.reduce((total, linea) => total + calcularPromocion(linea).subtotal, subtotal);
 }
 
-function incidenciaMixta(state: CartState): EstadoPromocional | null {
+function incidenciaMixta(state: CartState): "inconsistencia_monetaria" | "limite_excedido" | null {
   const subtotal = subtotalMixto(state);
   if (subtotal === null) return "inconsistencia_monetaria";
   return state.items.length + state.promociones.length > MAX_LINEAS_COMERCIALES || excedeTotalComercial(subtotal)
@@ -307,14 +397,21 @@ type CartContextValue = {
   errorAlmacenamiento: boolean;
   salidaAntiguaBloqueada: boolean;
   obtenerItemsParaSalidaAntigua: () => CartItem[] | null;
-  limpiarProductosConfirmados: (items: readonly CartItem[]) => void;
+  carritoId: string | null;
+  obtenerRevisionCheckout: () => string | null;
+  coordinarCheckout: CoordinarCheckout;
   agregarItem: (item: CartProductInput, cantidadInicial?: number) => void;
   incrementar: (productoId: string, presentacionId: string) => void;
   disminuir: (productoId: string, presentacionId: string) => void;
   setQuantity: (productoId: string, presentacionId: string, cantidad: number) => void;
   eliminar: (productoId: string, presentacionId: string) => void;
   vaciar: () => void;
-  cargarLineas: (lineas: readonly LineaCargaCarrito[], modo: ModoCargaCarrito) => ResultadoCargaCarrito;
+  cargarRepeticion: (
+    productos: readonly LineaCargaCarrito[],
+    promociones: readonly PromocionCargaCarrito[],
+    modo: ModoCargaCarrito,
+    revisionVista: string,
+  ) => Promise<ResultadoRepeticionCarrito>;
   obtenerCantidad: (productoId: string, presentacionId: string) => number;
   agregarPromocion: (id: string, unidades?: number) => Promise<ResultadoPromocion>;
   incrementarPromocion: (id: string) => Promise<ResultadoPromocion>;
@@ -327,7 +424,7 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const { state, isHydrated, errorAlmacenamiento, aplicar, snapshot, guardar, publicar, pendientes } = useCartPersistence();
+  const { state, isHydrated, errorAlmacenamiento, aplicar, snapshot, guardar, publicar, pendientes, persistir, coordinarCheckout } = useCartPersistence();
   const [validacion, setValidacion] = useState<{ carrito: CartState; estados: Map<string, EstadoPromocional> } | null>(null);
   const solicitud = useRef(0);
 
@@ -379,6 +476,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, [isHydrated, state, validarPromociones]);
 
   const aumentar = useCallback(async (id: string, unidades: number, requiereExistente: boolean): Promise<ResultadoPromocion> => {
+    if (!promotionCartEnabled) return "promociones_deshabilitadas";
     if (!versionPublicaId.safeParse(id).success) return "no_encontrada";
     if (!Number.isSafeInteger(unidades) || unidades < 1) return "limite_excedido";
 
@@ -397,10 +495,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const { carrito, disponible } = snapshot();
         if (!disponible) return "almacenamiento";
         const actual = carrito.promociones.find((linea) => linea.version.version_publica_id === id);
-        if ((anterior && actual?.revisionSeleccion !== anterior.revisionSeleccion)
+        const confirmado = carrito.carritoId === inicio.carrito.carritoId
+          && carrito.revisionConfirmada !== null
+          && carrito.revisionConfirmada === (inicio.carrito.revisionCheckout ?? inicio.carrito.carritoId)
+          && carrito.revisionRetiros === inicio.carrito.revisionRetiros;
+        if ((anterior && actual?.revisionSeleccion !== anterior.revisionSeleccion && (actual || !confirmado))
           || (!anterior && carrito.revisionRetiros !== inicio.carrito.revisionRetiros)) return "seleccion_modificada";
 
-        const version = actual?.version ?? remoto.version;
+        const version = actual?.version ?? anterior?.version ?? remoto.version;
         const nueva: LineaPromocional = {
           tipo: "promocion",
           version,
@@ -411,6 +513,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const incidencia = compararVersiones(version, remoto.version) ?? revisarPromocion(nueva);
         if (incidencia) return incidencia;
 
+        const revisionCheckout = nuevaRevisionSeleccion();
         const actualizar: Mutacion = (estado) => {
           // Un aumento pendiente de escritura no puede recrear una línea
           // que fue reducida o eliminada mientras el almacenamiento fallaba.
@@ -420,6 +523,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             || (!actual && estado.revisionRetiros !== carrito.revisionRetiros))) return estado;
           return {
             ...estado,
+            revisionCheckout,
             promociones: presente
               ? estado.promociones.map((linea) => linea === presente ? nueva : linea)
               : [...estado.promociones, nueva],
@@ -437,30 +541,116 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [guardar, pendientes, publicar, snapshot, validarPromociones]);
 
+  const cargarRepeticion = useCallback(async (
+    productos: readonly LineaCargaCarrito[],
+    seleccion: readonly PromocionCargaCarrito[],
+    modo: ModoCargaCarrito,
+    revisionVista: string,
+  ): Promise<ResultadoRepeticionCarrito> => {
+    if (!promotionCartEnabled && seleccion.length) return { estado: "promociones_deshabilitadas" };
+    const inicio = snapshot();
+    if (!inicio.disponible) return { estado: "almacenamiento" };
+
+    let vigentes: Awaited<ReturnType<typeof consultarVersionesPromocionales>>;
+    try {
+      vigentes = await consultarVersionesPromocionales([...new Set(seleccion.map(({ version }) => version.version_publica_id))]);
+    } catch {
+      return { estado: "red_temporal" };
+    }
+
+    return conBloqueoCarrito<ResultadoRepeticionCarrito>(() => {
+      if (!guardar()) return { estado: "almacenamiento" };
+      const { carrito, disponible } = snapshot();
+      if (!disponible) return { estado: "almacenamiento" };
+      if (modo === "reemplazar" ? serializarCarrito(carrito) !== revisionVista : carrito.revisionRetiros !== inicio.carrito.revisionRetiros) {
+        return { estado: "seleccion_modificada" };
+      }
+
+      const { items, resultado } = cargarLineasEnEstado(carrito.items, productos, modo);
+      const promociones = new Map((modo === "fusionar" ? carrito.promociones : []).map((linea) =>
+        [linea.version.version_publica_id, linea] as const));
+      const revision = nuevaRevisionSeleccion();
+      for (const { version, unidades } of seleccion) {
+        const id = version.version_publica_id;
+        const vigente = vigentes.get(id);
+        if (vigente?.estado !== "vigente") return { estado: vigente?.estado ?? "red_temporal", nombre: version.nombre };
+        const previa = promociones.get(id);
+        const linea: LineaPromocional = {
+          tipo: "promocion",
+          version: vigente.version,
+          unidades: (previa?.unidades ?? 0) + unidades,
+          revisionSeleccion: revision,
+        };
+        const cambio = compararVersiones(version, vigente.version)
+          ?? (previa ? compararVersiones(previa.version, vigente.version) : null);
+        const incidencia = cambio ?? revisarPromocion(linea);
+        if (incidencia) return { estado: incidencia, nombre: version.nombre };
+        promociones.set(id, linea);
+        if (previa) resultado.fusionadas += 1;
+        else resultado.agregadas += 1;
+      }
+
+      if (!resultado.agregadas && !resultado.fusionadas) return { estado: "sin_lineas" };
+      const siguiente: CartState = {
+        ...carrito,
+        carritoId: carrito.carritoId ?? nuevaRevisionSeleccion(),
+        items,
+        promociones: [...promociones.values()],
+        revisionCheckout: revision,
+        revisionRetiros: modo === "reemplazar" ? revision : carrito.revisionRetiros,
+      };
+      const incidencia = siguiente.promociones.length ? incidenciaMixta(siguiente) : null;
+      if (incidencia) return { estado: incidencia };
+      return persistir(siguiente) ? { estado: "cargado", resultado } : { estado: "almacenamiento" };
+    }).catch((): ResultadoRepeticionCarrito => ({ estado: "almacenamiento" }));
+  }, [guardar, persistir, snapshot]);
+
   const value = useMemo<CartContextValue>(() => {
     const cambiaProducto = (accion: CartAction) => {
       const previo = snapshot().carrito;
       aplicar((carrito) => {
+        let cambio = accion;
+        const confirmado = carrito.carritoId === previo.carritoId
+          && carrito.revisionConfirmada !== null
+          && carrito.revisionConfirmada === (previo.revisionCheckout ?? previo.carritoId);
         if (accion.type === "add" && carrito !== previo) {
           const coincide = (item: CartItem) => sameItem(item, accion.item.productoId, accion.item.presentacionId);
-          if ((previo.items.some(coincide) && !carrito.items.some(coincide))
-            || carrito.revisionRetiros !== previo.revisionRetiros) return carrito;
+          if (carrito.revisionRetiros !== previo.revisionRetiros
+            || (!confirmado && previo.items.some(coincide) && !carrito.items.some(coincide))) return carrito;
+          if (confirmado && accion.cantidad === undefined && previo.items.some(coincide) && !carrito.items.some(coincide)) {
+            cambio = { ...accion, cantidad: adjustCartQuantity(accion.item, 0, 1) };
+          }
+        } else if (accion.type === "increment" && confirmado && carrito.revisionRetiros === previo.revisionRetiros) {
+          const coincide = (item: CartItem) => sameItem(item, accion.productoId, accion.presentacionId);
+          const producto = previo.items.find(coincide);
+          if (producto && !carrito.items.some(coincide)
+            && isValidCartQuantity(producto, adjustCartQuantity(producto, producto.cantidad, 1))) {
+            cambio = { type: "add", item: producto, cantidad: adjustCartQuantity(producto, 0, 1) };
+          }
         }
-        return { ...carrito, ...reducirProductos(carrito, accion) };
+        const { items } = reducirProductos(carrito, cambio);
+        if (items.length === carrito.items.length && items.every((item, indice) =>
+          item === carrito.items[indice] || (sameItem(carrito.items[indice], item.productoId, item.presentacionId)
+            && item.cantidad === carrito.items[indice].cantidad))) return carrito;
+        return { ...carrito, items };
       });
     };
     const editarPromocion = (id: string, reducir: boolean) => {
       const anterior = snapshot().carrito.promociones.find((linea) => linea.version.version_publica_id === id);
       if (!anterior) return;
       const revisionSeleccion = nuevaRevisionSeleccion();
-      aplicar((carrito) => ({
-        ...carrito,
-        revisionRetiros: revisionSeleccion,
-        promociones: carrito.promociones.flatMap((linea) => {
-          if (linea.version.version_publica_id !== id || linea.revisionSeleccion !== anterior.revisionSeleccion) return [linea];
-          return reducir && linea.unidades > 1 ? [{ ...linea, revisionSeleccion, unidades: linea.unidades - 1 }] : [];
-        }),
-      }));
+      aplicar((carrito) => {
+        const vigente = carrito.promociones.find((linea) => linea.version.version_publica_id === id);
+        if (!vigente || vigente.revisionSeleccion !== anterior.revisionSeleccion) return carrito;
+        return {
+          ...carrito,
+          revisionRetiros: revisionSeleccion,
+          promociones: carrito.promociones.flatMap((linea) => {
+            if (linea !== vigente) return [linea];
+            return reducir && linea.unidades > 1 ? [{ ...linea, revisionSeleccion, unidades: linea.unidades - 1 }] : [];
+          }),
+        };
+      });
     };
     const subtotal = state.items.reduce((total, item) => total + getCartLineSubtotal(item), 0);
     const mixto = state.promociones.length ? subtotalMixto(state) : null;
@@ -483,11 +673,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
         if (carrito.promociones.length) void validarPromociones();
         return disponible && !carrito.promociones.length ? carrito.items : null;
       },
-      limpiarProductosConfirmados: (items) => aplicar((carrito) => ({
-        ...carrito,
-        items: carrito.items.filter((item) => !items.some((enviado) => sameItem(item, enviado.productoId, enviado.presentacionId)
-          && JSON.stringify(item) === JSON.stringify(enviado))),
-      })),
+      carritoId: state.carritoId,
+      obtenerRevisionCheckout: () => {
+        const { carrito, disponible } = snapshot();
+        return disponible && carrito === state ? serializarCarrito(carrito) : null;
+      },
+      coordinarCheckout,
       agregarItem: (item, cantidadInicial) => cambiaProducto({ type: "add", item, cantidad: cantidadInicial }),
       incrementar: (productoId, presentacionId) => cambiaProducto({ type: "increment", productoId, presentacionId }),
       disminuir: (productoId, presentacionId) => cambiaProducto({ type: "decrement", productoId, presentacionId }),
@@ -495,14 +686,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       eliminar: (productoId, presentacionId) => cambiaProducto({ type: "remove", productoId, presentacionId }),
       vaciar: () => {
         const revisionRetiros = nuevaRevisionSeleccion();
-        aplicar(() => ({ ...initialState, revisionRetiros }));
+        aplicar(() => ({ ...initialState, carritoId: revisionRetiros, revisionRetiros }));
       },
-      cargarLineas: (lineas, modo) => {
-        const { carrito } = snapshot();
-        const { resultado } = cargarLineasEnEstado(carrito.items, lineas, modo);
-        aplicar((actual) => ({ ...actual, items: cargarLineasEnEstado(actual.items, lineas, modo).items }));
-        return resultado;
-      },
+      cargarRepeticion,
       obtenerCantidad: (productoId, presentacionId) => state.items.find((item) => sameItem(item, productoId, presentacionId))?.cantidad ?? 0,
       agregarPromocion: (id, unidades = 1) => aumentar(id, unidades, false),
       incrementarPromocion: (id) => aumentar(id, 1, true),
@@ -514,7 +700,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       },
       validarPromociones,
     };
-  }, [aplicar, aumentar, errorAlmacenamiento, isHydrated, snapshot, state, validacion, validarPromociones]);
+  }, [aplicar, aumentar, cargarRepeticion, errorAlmacenamiento, isHydrated, coordinarCheckout, snapshot, state, validacion, validarPromociones]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

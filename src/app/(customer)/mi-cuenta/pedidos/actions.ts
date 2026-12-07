@@ -5,13 +5,13 @@ import { revalidatePath } from "next/cache";
 import { obtenerIdentidadActual } from "@/lib/account/identity";
 import { obtenerPedidoCuenta, obtenerLineasRepetiblesPedido } from "@/lib/account/pedidos";
 import type { LineasRepetiblesPedido } from "@/lib/account/pedidos";
+import { versionPublicaId } from "@/lib/cart-promotions";
 import { crearClienteSupabaseServidor } from "@/lib/supabase/server";
 
 export type ResultadoPrepararRepeticion =
-  | { estado: "ok"; lineasValidas: LineasRepetiblesPedido["lineasValidas"]; lineasOmitidas: LineasRepetiblesPedido["lineasOmitidas"] }
+  | ({ estado: "ok" } & LineasRepetiblesPedido)
   | { estado: "no_autorizado" }
   | { estado: "pedido_no_encontrado" }
-  | { estado: "contiene_promociones" }
   | { estado: "error" };
 
 export type EstadoCancelacionPedidoCliente = {
@@ -30,11 +30,11 @@ const mensajesCancelacion: Record<string, string> = {
 export async function prepararRepeticionPedido(pedidoId: string): Promise<ResultadoPrepararRepeticion> {
   const identidad = await obtenerIdentidadActual();
   if (!identidad || identidad.rol !== "cliente") return { estado: "no_autorizado" };
+  if (typeof pedidoId !== "string" || !versionPublicaId.safeParse(pedidoId.toLowerCase()).success) return { estado: "pedido_no_encontrado" };
 
   try {
-    const resultado = await obtenerLineasRepetiblesPedido(pedidoId);
+    const resultado = await obtenerLineasRepetiblesPedido(pedidoId.toLowerCase());
     if (!resultado) return { estado: "pedido_no_encontrado" };
-    if (resultado === "contiene_promociones") return { estado: resultado };
     return { estado: "ok", ...resultado };
   } catch {
     return { estado: "error" };

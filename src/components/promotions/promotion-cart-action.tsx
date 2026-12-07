@@ -3,7 +3,8 @@
 import { Check, LoaderCircle, ShoppingCart } from "lucide-react";
 import { useId } from "react";
 
-import { promotionCartEnabled, promotionResultMessage, usePromotionIncrease } from "@/components/cart/use-promotion-increase";
+import { promotionResultMessage, usePromotionIncrease } from "@/components/cart/use-promotion-increase";
+import { promotionCartEnabled } from "@/config/promotion-checkout";
 import { versionPublicaId } from "@/lib/cart-promotions";
 
 export function PromotionCartAction({ versionId }: { versionId?: string }) {

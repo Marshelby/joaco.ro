@@ -42,6 +42,9 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
   const botonCliente = useRef<HTMLButtonElement>(null);
   const enfocarCliente = useRef(false);
   const ubicacion = seleccion?.ubicaciones.find((item) => item.id === ubicacionId);
+  const admiteUbicacionHistorica = Boolean(seleccion && aceptacion?.ubicacionId
+    && seleccion.cliente.id === aceptacion.entrega.clienteId
+    && !seleccion.ubicaciones.some((item) => item.id === aceptacion.ubicacionId));
   const clienteModificado = Boolean(aceptacion && clienteIdElegido !== aceptacion.entrega.clienteId);
   const ubicacionModificada = clienteModificado || Boolean(aceptacion && ubicacionId !== aceptacion.ubicacionId);
   const clienteMostrado = seleccion?.cliente ?? (aceptacion && !clienteModificado && !cargando
@@ -108,13 +111,13 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
     setError("");
     setCargando(true);
     try {
-      const respuesta = await cargarClientePedido(id);
+      const respuesta = await cargarClientePedido(id, aceptacion?.entrega.pedidoId);
       if (version !== carga.current) return;
       enfocarCliente.current = true;
       setBuscadorAbierto(false);
       const regresarAlClienteOriginal = aceptacion?.entrega.clienteId === id;
       setClienteIdElegido(id);
-      setSeleccion(regresarAlClienteOriginal ? aceptacion?.inicial ?? respuesta : respuesta);
+      setSeleccion(respuesta);
       setUbicacionId(regresarAlClienteOriginal && aceptacion ? aceptacion.ubicacionId : respuesta.ubicaciones.length === 1 ? respuesta.ubicaciones[0].id : "");
     } catch {
       if (version === carga.current) setError("No fue posible cargar el cliente activo, sus ubicaciones y saldo. Intenta nuevamente.");
@@ -193,10 +196,9 @@ export function OrderCustomerSelection({ inicial, reciclado, aceptacion, solicit
     {seleccion ? <div className="mt-3 rounded-xl border border-border bg-muted/40 p-3">
       <fieldset className="min-w-0">
         <legend className="px-1 text-sm font-semibold">Ubicación de entrega</legend>
-        {seleccion.ubicaciones.length === 0 ? <p role="status" className="mt-2 text-sm">Debes registrar una ubicación de entrega activa en la ficha del cliente antes de crear un pedido con despacho.</p> : <>
+        {seleccion.ubicaciones.length === 0 && !admiteUbicacionHistorica ? <p role="status" className="mt-2 text-sm">Debes registrar una ubicación de entrega activa en la ficha del cliente antes de crear un pedido con despacho.</p> : <>
           <div className={`mt-2 ${cuadricula}`}>
-            {aceptacion?.ubicacionId && seleccion.cliente.id === aceptacion.entrega.clienteId
-              && !seleccion.ubicaciones.some((item) => item.id === aceptacion.ubicacionId)
+            {aceptacion?.ubicacionId && admiteUbicacionHistorica
               ? <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border border-border bg-background p-2.5 text-sm font-medium has-checked:border-primary has-checked:bg-primary/10">
                 <input type="radio" name={`${id}-ubicacion`} checked={ubicacionId === aceptacion.ubicacionId}
                   onChange={() => setUbicacionId(aceptacion.ubicacionId ?? "")} className="mt-0.5 shrink-0 accent-primary" />

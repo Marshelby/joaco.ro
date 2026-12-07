@@ -1,9 +1,8 @@
 import { useState, useSyncExternalStore } from "react";
 
 import { useCart } from "@/components/cart/cart-provider";
+import { promotionCartEnabled } from "@/config/promotion-checkout";
 import { mensajesPromocion } from "@/lib/cart-promotions";
-
-export const promotionCartEnabled = process.env.NEXT_PUBLIC_PROMOTION_CART_PREVIEW === "true";
 
 type Result = Awaited<ReturnType<ReturnType<typeof useCart>["agregarPromocion"]>>;
 
@@ -20,6 +19,7 @@ function notify() {
 }
 
 export function promotionResultMessage(result: Result) {
+  if (result === "promociones_deshabilitadas") return "Por ahora no se pueden agregar promociones al carrito.";
   if (result === "almacenamiento") return "No pudimos guardar el carrito. Revisa la selección antes de volver a intentarlo.";
   if (result === "seleccion_modificada") return "La selección cambió mientras se validaba. Revisa tu carrito.";
   return mensajesPromocion[result];

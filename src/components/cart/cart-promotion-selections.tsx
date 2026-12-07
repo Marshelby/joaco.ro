@@ -4,10 +4,11 @@ import { ChevronDown, LoaderCircle, Minus, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { useCart } from "@/components/cart/cart-provider";
-import { promotionCartEnabled, promotionResultMessage, usePromotionIncrease } from "@/components/cart/use-promotion-increase";
+import { promotionResultMessage, usePromotionIncrease } from "@/components/cart/use-promotion-increase";
 import { PromotionCover } from "@/components/promotions/promotion-cover";
 import { PromotionPhoto } from "@/components/promotions/promotion-photo";
 import { Button } from "@/components/ui/button";
+import { promotionCartEnabled } from "@/config/promotion-checkout";
 import { calcularPromocion, mensajesPromocion, type LineaPromocional } from "@/lib/cart-promotions";
 import { formatCLP } from "@/lib/formatters";
 import { cn } from "@/lib/utils";

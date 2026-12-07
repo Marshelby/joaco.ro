@@ -10,6 +10,8 @@ import { formatFechaEntregaLarga } from "@/lib/delivery-date";
 import { getGoogleMapsLocationUrl } from "@/lib/maps";
 import { formatearMetodosPagoPrevistos } from "@/lib/payment-intent";
 
+import { OrderRepeatAction } from "./order-repeat-action";
+import { OrderPromotionRow } from "./order-promotion-row";
 import { OrderItemRow } from "./order-item-row";
 import { OrderTrackingTimeline } from "./order-tracking-timeline";
 
@@ -38,7 +40,7 @@ export function OrderDetail({ order, modal = false }: { order: PedidoCuentaDetal
             <Heading className="break-words text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{order.numeroPedido}</Heading>
             <p className="mt-2 text-sm text-muted-foreground">Realizado el {formatDateCL(order.fechaCreacion)}</p>
           </div>
-          <CustomerOrderStatusBadge estado={order.estado} />
+          <div className="flex items-start gap-2"><CustomerOrderStatusBadge estado={order.estado} />{!modal ? <OrderRepeatAction pedidoId={order.id} numeroPedido={order.numeroPedido} estado={order.estado} /> : null}</div>
         </div>
       </header>
 
@@ -46,10 +48,11 @@ export function OrderDetail({ order, modal = false }: { order: PedidoCuentaDetal
         <div className="min-w-0 space-y-5">
           <section aria-labelledby="order-products-title" className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
             <h2 id="order-products-title" className="text-lg font-semibold tracking-tight text-foreground">Productos</h2>
-            {order.items.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Este pedido no tiene productos registrados.</p> : null}
-            <ul className="mt-4 divide-y divide-border">
+            {order.items.length + order.promociones.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Este pedido no tiene productos registrados.</p> : null}
+            {order.items.length ? <ul className="mt-4 divide-y divide-border">
               {order.items.map((item) => <OrderItemRow key={item.id} item={item} />)}
-            </ul>
+            </ul> : null}
+            {order.promociones.length ? <ul className="mt-4 space-y-3">{order.promociones.map((pack) => <OrderPromotionRow key={pack.id} pack={pack} entrega={order.entregaPorItem} />)}</ul> : null}
           </section>
 
           {order.observacionGeneral ? <section aria-labelledby="observation-title" className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5"><h2 id="observation-title" className="text-sm font-medium text-muted-foreground">Observación</h2><p className="mt-2 text-sm leading-6 text-foreground">{order.observacionGeneral}</p></section> : null}
@@ -63,6 +66,7 @@ export function OrderDetail({ order, modal = false }: { order: PedidoCuentaDetal
         <aside className="min-w-0 space-y-5">
           <section aria-label="Resumen del pedido" className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
             <dl className="grid gap-4 text-sm">
+              {total !== null && total !== order.total ? <div><dt className="text-muted-foreground">Total pactado</dt><dd className="font-medium tabular-nums">{formatCLP(order.total)}</dd></div> : null}
               <div><dt className="text-muted-foreground">{etiquetaTotal}</dt><dd className="mt-1 text-lg font-semibold text-foreground tabular-nums">{total === null ? "Sin registro" : formatCLP(total)}</dd></div>
               {order.fechaEntrega ? <div><dt className="text-muted-foreground">Entrega programada</dt><dd className="mt-1 font-medium text-foreground">{formatFechaEntregaLarga(order.fechaEntrega)}</dd></div> : null}
               <div className="min-w-0"><dt className="text-muted-foreground">Pago previsto</dt><dd className="mt-1 font-medium text-foreground">{pagoPrevisto}</dd></div>

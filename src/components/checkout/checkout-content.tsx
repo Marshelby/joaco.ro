@@ -42,30 +42,56 @@ type IntentoCheckout = {
   carritoId: string | null;
   clave: string;
   reintentado: boolean;
-  legado?: boolean;
+  legado: boolean;
   resultado?: { pedidoId: string; numeroPedido: string };
 };
+
+type ReservaCheckout =
+  | { intento: IntentoCheckout }
+  | { error: string; recuperar?: string };
 
 const mensajeIncierto = "No pudimos verificar el resultado. Reintenta la misma solicitud.";
 const mensajeCoordinacion = "No pudimos coordinar el pedido con el carrito guardado. Intenta nuevamente.";
 
-function leerIntento(valor: unknown, legado = false): IntentoCheckout {
-  const intento = valor as Partial<IntentoCheckout> | null;
-  if (!intento || typeof intento.revision !== "string"
-    || !Array.isArray(intento.campos) || !intento.campos.every((campo) =>
-      Array.isArray(campo) && campo.length === 2 && campo.every((valor) => typeof valor === "string"))) {
+function esRegistro(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === "object" && valor !== null && !Array.isArray(valor);
+}
+
+function esCampoCheckout(campo: unknown): campo is [string, string] {
+  return Array.isArray(campo) && campo.length === 2
+    && typeof campo[0] === "string" && typeof campo[1] === "string";
+}
+
+function leerIntento(intento: unknown, formatoAnterior = false): IntentoCheckout {
+  if (!esRegistro(intento) || typeof intento.revision !== "string" || !Array.isArray(intento.campos)) {
     throw new Error("Intento guardado inválido");
   }
-  const clave = legado ? intento.campos.find(([nombre]) => nombre === "claveIdempotencia")?.[1] : intento.clave;
-  if (typeof clave !== "string" || !clave || (!legado && (typeof intento.reintentado !== "boolean"
-    || (typeof intento.carritoId !== "string" && intento.carritoId !== null)))
-    || (intento.resultado && (typeof intento.resultado.pedidoId !== "string" || typeof intento.resultado.numeroPedido !== "string"))) {
+  const campos: unknown[] = intento.campos;
+  if (!campos.every(esCampoCheckout)) throw new Error("Intento guardado inválido");
+
+  const clave = formatoAnterior ? campos.find(([nombre]) => nombre === "claveIdempotencia")?.[1] : intento.clave;
+  const { carritoId, reintentado } = intento;
+  if (typeof clave !== "string" || !clave || (!formatoAnterior && (typeof reintentado !== "boolean"
+    || (typeof carritoId !== "string" && carritoId !== null)))) {
     throw new Error("Intento guardado inválido");
+  }
+
+  let resultado: IntentoCheckout["resultado"];
+  if (intento.resultado) {
+    if (!esRegistro(intento.resultado) || typeof intento.resultado.pedidoId !== "string"
+      || typeof intento.resultado.numeroPedido !== "string") {
+      throw new Error("Intento guardado inválido");
+    }
+    resultado = { pedidoId: intento.resultado.pedidoId, numeroPedido: intento.resultado.numeroPedido };
   }
   return {
-    revision: intento.revision, campos: intento.campos.filter(([nombre]) => nombre !== "claveIdempotencia"),
-    clave, carritoId: legado ? null : intento.carritoId ?? null, reintentado: legado || intento.reintentado === true, legado: legado || intento.legado === true,
-    resultado: intento.resultado,
+    revision: intento.revision,
+    campos: campos.filter(([nombre]) => nombre !== "claveIdempotencia"),
+    clave,
+    carritoId: !formatoAnterior && typeof carritoId === "string" ? carritoId : null,
+    reintentado: formatoAnterior || reintentado === true,
+    legado: formatoAnterior || intento.legado === true,
+    resultado,
   };
 }
 
@@ -95,8 +121,9 @@ function compartirIntentoAnterior(
     throw new Error("El intento guardado pertenece a otra cuenta");
   }
   if (!registro.some(({ clave }) => clave === legado.clave)) {
-    const revisionAnterior = JSON.parse(revision.anterior) as { revisionCheckout: string | null };
-    const mismaRevision = revisionAnterior.revisionCheckout !== null && revision.anterior === legado.revision;
+    const revisionAnterior: unknown = JSON.parse(revision.anterior);
+    const mismaRevision = esRegistro(revisionAnterior) && typeof revisionAnterior.revisionCheckout === "string"
+      && revision.anterior === legado.revision;
     registro.push(mismaRevision ? { ...legado, carritoId: revision.carritoId, revision: revision.actual } : legado);
     localStorage.setItem(claveRegistro, JSON.stringify(registro));
   }
@@ -149,7 +176,7 @@ export function CheckoutContent({ cliente, direcciones: direccionesRecibidas, fe
 
     let enviado = false;
     try {
-      const reserva = await coordinarCheckout((revision) => {
+      const reserva = await coordinarCheckout<ReservaCheckout>((revision) => {
         const registro = compartirIntentoAnterior(claveIntento, claveAnterior, cliente, revision);
         const { pendiente } = obtenerRecuperacion(registro, revisionVista, revision.carritoId);
         const intento = registro.find(({ clave }) => clave === (reintentar || pendiente));
@@ -170,15 +197,15 @@ export function CheckoutContent({ cliente, direcciones: direccionesRecibidas, fe
           return { error: "El carrito cambió. Revisa tu selección antes de confirmar." };
         }
         if (!carritoValido) return { error: "Revisa las líneas del carrito antes de confirmar." };
-        const nuevo = {
+        const nuevo: IntentoCheckout = {
           revision: revision.actual, carritoId: revision.carritoId, campos,
-          clave: crypto.randomUUID(), reintentado: false,
+          clave: crypto.randomUUID(), reintentado: false, legado: false,
         };
         localStorage.setItem(claveIntento, JSON.stringify([...registro.filter((intento) => !intento.resultado), nuevo]));
         return { intento: nuevo };
       });
 
-      if (!reserva.intento) {
+      if ("error" in reserva) {
         setRecuperado((actual) => ({ ...actual, clave: claveIntento, pendiente: reserva.recuperar }));
         return { error: reserva.error };
       }
